@@ -1,5 +1,5 @@
 ---
-title: "Limits of Optimization and Course Synthesis"
+title: "Multiple Objectives, Robustness, and Course Synthesis"
 subtitle: "Lecture 22"
 author: "Vivek Srikrishnan"
 course: "BEE 4750"
@@ -55,10 +55,11 @@ using Random
 using Distributions
 using Roots
 using Statistics
-using Printf
-using Metaheuristics
+using DataFrames
+using XLSX
 using JuMP
 using HiGHS
+using Printf
 
 plot_font = "Palatino Roman"
 default(
@@ -75,400 +76,631 @@ default(
     left_margin=5mm
 )
 
-# Okabe-Ito palette: distinguishable under all common types of color
-# blindness, and every pair also differs in line style so the figures
-# still read in grayscale.
+# Okabe-Ito palette: distinguishable under common types of color blindness
 cb_orange = "#E69F00"
-cb_green = "#009E73"
-cb_yellow = "#F0E442"
 cb_blue = "#0072B2"
 cb_vermillion = "#D55E00"
-cb_purple = "#CC79A7"
 
-# Formatting helpers for numbers quoted in the text
+# Two decimals for reliabilities, shares and removal fractions
 two(x) = @sprintf("%.2f", x)
-three(x) = @sprintf("%.3f", x)
-four(x) = @sprintf("%.4f", x)
+# Whole numbers without a decimal point, other numbers as they are
+function num(x)
+    if isinteger(x)
+        return string(Int(x))
+    end
+    return string(x)
+end
 ```
 
 # Review of Last Class
 
-## Tradeoffs, Robustness, and Sensitivity
+## Sensitivity Analysis and Simulation-Optimization
 
-With competing objectives there is no single optimum, only a **front** of tradeoffs.
+**Global sensitivity analysis**: reliability depends most on inflow variability $\sigma$, then median inflow; the ranking depends on the ranges.
 
-The plan with the most release at reliability 0.9 for the baseline lake was the **least robust** across states of the world. Which input "mattered most" depended on the **ranges** we assumed.
+**Simulation-optimization**: works on any model we can simulate; check it on a known answer and on fresh samples.
+
+**Today**: what if the objectives compete, and nobody agrees on the probabilities?
 
 ## Questions?
 
 {{< include _poll-prompt.qmd >}}
 
-# When Can't We Write the Problem Down?
+# Multiple Objectives
 
-## Pros and Cons of Mathematical Programming
+## Multiple Objectives and Environmental Systems
+
+Often several objectives at once: cost, environmental quality, reliability.
+
+**Power systems**: generation cost, CO~2~ emissions, resource adequacy, reliability, other environmental impacts.
+
+**Reservoir operations**: municipal demand, irrigation, recreation, hydropower, flood management, streamflow for ecosystems.
+
+::: {.notes}
+Most environmental systems are managed for several things at once, usually some version of cost, environmental quality, and reliability. Some pull against each other: cheap generation against emissions, storing water for irrigation against keeping space free for floods.
+:::
+
+## What Does It Mean to "Optimize" Several Objectives?
+
+One answer: a **weighted sum**, $\sum_i w_i Z_i$ (each $Z_i$ lower-is-better, $w_i > 0$, $\sum_i w_i = 1$). Another: turn all but one into constraints.
+
+***What do both approaches need before we optimize?***
 
 ::: {.fragment .fade-in}
-:::: {.columns}
-::: {.column width=50%}
-**Pros**:
+Judgments made *a priori*: the weights, or the acceptable limits.
 
-- Guaranteed solutions (or closeness)
-- Scalable, especially LPs
-- Transparency
-:::
-::: {.column width=50%}
-**Cons**:
-
-- Often stylized to make the geometry work
-- Limited ability to treat uncertainty
-:::
-::::
+***What if we leave the objectives unaggregated?***
 :::
 
 ::: {.notes}
-LP and MIP need the objective and constraints written as linear functions. That gives the guarantees: an optimum at a corner, shadow prices, the relaxation bound. The cost is that the problem has to be simplified to fit.
+Weighting is straightforward once you have the weights, but it needs the objectives normalized, and the weights are hard to interpret ("what does 0.3 on reliability mean?"). Minimizing a weighted sum with positive weights always gives a non-dominated plan, but where the front is not convex, some non-dominated plans are not the best for any choice of weights. Constraints need an acceptable limit chosen before you know what it costs. The alternative is to keep the objectives separate and look at the tradeoffs directly.
 :::
 
-## The Lake Problem As a Mathematical Program?
+## Dominance
 
-***Why is the lake hard to write as a mathematical program?***
+One plan **dominates** another if it is at least as good on every objective and strictly better on at least one.
+
+A plan is **non-dominated** if no other plan dominates it.
+
+The non-dominated plans form the **Pareto front**. Each is a different tradeoff between the objectives.
+
+::: {.notes}
+"At least as good" depends on direction: lower cost is better, more phosphorus removed is better. A plan that ties another on every objective but one, and is worse on that one, is dominated. Nothing on the front is better than anything else on the front without a judgment about how much of one objective is worth how much of another.
+:::
+
+## Which Plans Are Non-Dominated?
+
+| Plan | Cost (\$M/yr) ↓ | P removed (kg/yr) ↑ | Overflows (/yr) ↓ |
+|:--:|--:|--:|--:|
+| A | 2.0 | 30 | 6 |
+| B | 2.5 | 40 | 4 |
+| C | 2.6 | 35 | 5 |
+| D | 1.8 | 25 | 6 |
+| E | 3.0 | 40 | 4 |
 
 ::: {.fragment .fade-in}
-- The objective is easy: maximize mean release, $\sum_t a_t / T$.
-- The constraint is not: the **probability of tipping** has no closed form. The dynamics are nonlinear and have a threshold.
-- The inflows are **continuous and uncertain**: hard to reduce to a scenario tree, easy to simulate.
+```{julia}
+#| echo: false
+#| output: asis
+
+# Stormwater plans: minimize cost, maximize phosphorus removed, minimize overflows
+plan_names = ["A", "B", "C", "D", "E"]
+plan_cost = [2, 2.5, 2.6, 1.8, 3]
+plan_phosphorus = [30, 40, 35, 25, 40]
+plan_overflow = [6, 4, 5, 6, 4]
+n_plans = length(plan_names)
+
+# Plan j dominates plan k: at least as good on every objective, strictly better on one
+function dominates(j, k)
+    no_worse = plan_cost[j] <= plan_cost[k] && plan_phosphorus[j] >= plan_phosphorus[k] &&
+        plan_overflow[j] <= plan_overflow[k]
+    better = plan_cost[j] < plan_cost[k] || plan_phosphorus[j] > plan_phosphorus[k] ||
+        plan_overflow[j] < plan_overflow[k]
+    return no_worse && better
+end
+
+# A plan is non-dominated unless some other plan dominates it
+non_dominated = trues(n_plans)
+for k in 1:n_plans
+    for j in 1:n_plans
+        if j != k && dominates(j, k)
+            non_dominated[k] = false
+        end
+    end
+end
+non_dominated_names = join(plan_names[non_dominated], ", ")
+println("Plans **", non_dominated_names, "** are non-dominated; B dominates C and E.")
+```
 :::
 
 ::: {.notes}
-Board item. Points to draw out: the lake has a reinforcing feedback and a tipping threshold, so small changes in releases can have large, delayed effects, and the tipping probability is a nonlinear, nonconvex function of the releases. The probability of eutrophication is an expectation over a continuous inflow distribution through nonlinear dynamics; writing that down analytically is not realistic. But Monte Carlo simulation of it is straightforward.
+Board item. Arrows in the header: lower is better for cost and overflows, higher is better for phosphorus removed. Working: compare each plan against the others. C against B: B is cheaper (2.5 vs 2.6), removes more (40 vs 35) and overflows less (4 vs 5), so B dominates C. E against B: same phosphorus, same overflows, but E costs more, so B dominates E. This is the case a "strictly better on every objective" definition gets wrong: it would keep E. A, B and D survive: D is cheapest, B removes the most and has the fewest overflows, and A is between them on cost and phosphorus. None of A, B, D is better than the others without saying how much a dollar is worth in phosphorus and in overflows.
 :::
 
-## Upshot
-
-Many systems problems have
-
-- complex, nonlinear dynamics;
-- continuous uncertainties;
-- multiple objectives,
-
-and don't lend themselves well to mathematical programming.
-
-***So how can we make decisions?***
-
-# Searching Instead of Solving
-
-## Generalized Search Algorithms
-
-:::: {.columns}
-::: {.column width=50%}
-![](figures/multiple-optima.svg)
-:::
-::: {.column width=50%}
-Evaluate the model to find good candidates, instead of solving equations.
-
-- **Gradient-based methods**
-- **Evolutionary algorithms**: sample candidates, keep improvements (`Metaheuristics.jl`)
-:::
-::::
-
-::: {.notes}
-Evolutionary algorithms only need to run the model and score the result, so they work on any simulation model, including the lake. They cannot certify that what they found is the optimum. Differential evolution, which we use below, is one evolutionary algorithm: it keeps a population of candidate decisions and mixes them to propose new ones.
-:::
-
-## Gradient Descent
+## The Shallow Lake Model
 
 ```{julia}
-#| label: fig-gradient-descent
-#| fig-cap: "Gradient descent from two starting points on the same function."
+#| echo: true
+#| code-fold: true
+#| output: false
+
+s_base = 0.6     # loss rate: outflow and burial [1/yr]
+r_base = 30      # maximum sediment recycling [μg/(L⋅yr)]
+m_base = 30      # P at half the maximum recycling [μg/L]
+q_base = 8       # steepness of the recycling curve
+n_years = 100
+
+# Sediment recycling: the amplifying loop
+recycling(P, r, m, q) = r * P^q / (m^q + P^q)
+
+# Tipping threshold: the unstable equilibrium with no loading, where recycling
+# exactly balances the loss. It lies between 20 and 40 μg/L for every state of
+# the world in this lecture.
+threshold(s, r, m, q) = find_zero(P -> recycling(P, r, m, q) - s * P, (20, 40))
+P_crit_base = threshold(s_base, r_base, m_base, q_base)
+
+# Share of inflow sequences in which the lake never crosses the threshold
+function reliability(release, inflow, s, r, m, q, P_crit)
+    n_years, n_sequences = size(inflow)
+    n_clear = 0
+    for j in 1:n_sequences
+        P = 0
+        crossed = false
+        for t in 1:n_years
+            P = P + release[t] + inflow[t, j] - s * P + recycling(P, r, m, q)
+            if P > P_crit
+                crossed = true
+                break
+            end
+        end
+        if !crossed
+            n_clear += 1
+        end
+    end
+    return n_clear / n_sequences
+end
+
+Random.seed!(1)
+inflows = rand(LogNormal(log(3), 0.5), n_years, 1000)
+```
+
+$$P_{t+1} = P_t + a_t + y_t - sP_t + r\,\frac{P_t^q}{m^q + P_t^q}$$
+
+- $P_t$: phosphorus (μg/L); $a_t$: release (**the decision**); $y_t \sim \text{LogNormal}(\log 3,\ 0.5)$: non-point inflow (**uncertain**).
+- $s = 0.6$, $r = 30$, $m = 30$, $q = 8$; threshold $P_\text{crit} =$ `{julia} round(P_crit_base; digits=1)` μg/L.
+
+::: {.notes}
+The town wants to release as much phosphorus as possible (a proxy for economic activity) while keeping the lake clear: two objectives. $P_\text{crit}$ is the tipping threshold, the unstable equilibrium with no loading: above it, the lake does not recover even if all loading stops.
+:::
+
+## Release Plans and Reliability
+
+**Plans**: one release for years 1–50, another for years 51–100. Each from 0 to 10 μg/L per year in steps of 0.5: 441 plans, judged on mean release and reliability.
+
+**Reliability**: share of 1,000 inflow sequences, each 100 years long, in which the lake never crosses the threshold:
+
+$$\text{reliability} = \frac{1}{1000} \sum_{j=1}^{1000} \mathbb{1}\Big[\max_{t} P_{t,j} \leq P_\text{crit}\Big]$$
+
+::: {.notes}
+$\mathbb{1}[\cdot]$ is 1 if the condition holds and 0 otherwise, and $P_{t,j}$ is the phosphorus in year $t$ of inflow sequence $j$. Every plan is evaluated on the same 1,000 sequences. A constant release of 5 μg/L every year is one of the 441.
+:::
+
+## Release Against Reliability
+
+```{julia}
+#| label: fig-lake-front
+#| fig-cap: "Mean release and reliability for 441 two-period release plans; the non-dominated plans form the front."
 #| echo: true
 #| code-fold: true
 
-example_objective(x) = 4x^4 - 10(x + 2)^3 - 6(x - 15)^2 + 2(x + 4)^2
-example_slope(x) = 16x^3 - 30(x + 2)^2 - 12(x - 15) + 4(x + 4)
-
-# Iterate x_{n+1} = x_n - step_size * slope(x_n), keeping every iterate
-function descend(start, step_size, n_steps)
-    path = zeros(n_steps + 1)
-    path[1] = start
-    for n in 1:n_steps
-        path[n+1] = path[n] - step_size * example_slope(path[n])
+# Two-period plans: one release level for years 1-50, another for years 51-100
+release_levels = 0:0.5:10
+n_levels = length(release_levels)
+n_lake_plans = n_levels * n_levels
+early_release = zeros(n_lake_plans)
+late_release = zeros(n_lake_plans)
+for i in 1:n_levels
+    for j in 1:n_levels
+        k = (i - 1) * n_levels + j    # plan number
+        early_release[k] = release_levels[i]
+        late_release[k] = release_levels[j]
     end
-    return path
 end
 
-path_left = descend(0, 0.001, 2000)
-path_right = descend(1, 0.001, 2000)
-shown = 1:25:401                                   # every 25th of the first 400 steps
+# Release in each year: the early level up to year 50, the late level after
+function release_schedule(early, late)
+    release = zeros(n_years)
+    for t in 1:n_years
+        if t <= 50
+            release[t] = early
+        else
+            release[t] = late
+        end
+    end
+    return release
+end
 
-p_descent = plot(-4:0.01:5, example_objective, color=:black, xlabel="Decision variable",
-    ylabel="Objective", ylims=(-1800, -1100), xlims=(-4, 5), label="objective")
-scatter!(p_descent, path_left[shown], example_objective.(path_left[shown]), color=cb_blue,
-    markersize=6, label="start at 0")
-scatter!(p_descent, path_right[shown], example_objective.(path_right[shown]),
-    color=cb_vermillion, markersize=6, markershape=:diamond, label="start at 1")
-plot!(p_descent, size=(1100, 320), legend=:top, left_margin=12mm, right_margin=8mm,
+mean_release = zeros(n_lake_plans)
+lake_reliability = zeros(n_lake_plans)
+for k in 1:n_lake_plans
+    mean_release[k] = (early_release[k] + late_release[k]) / 2
+    release = release_schedule(early_release[k], late_release[k])
+    lake_reliability[k] = reliability(release, inflows, s_base, r_base, m_base,
+        q_base, P_crit_base)
+end
+
+# Non-dominated: no other plan releases at least as much, is at least as
+# reliable, and is better on one of the two
+on_front = trues(n_lake_plans)
+for k in 1:n_lake_plans
+    for j in 1:n_lake_plans
+        no_worse = mean_release[j] >= mean_release[k] &&
+            lake_reliability[j] >= lake_reliability[k]
+        better = mean_release[j] > mean_release[k] ||
+            lake_reliability[j] > lake_reliability[k]
+        if no_worse && better
+            on_front[k] = false
+        end
+    end
+end
+# The front's plans in order of release, to draw the front as a line
+front_plans = findall(on_front)
+front_order = front_plans[sortperm(mean_release[front_plans])]
+
+# The plan on the front with the most release at reliability of at least target
+function most_release_on_front(target)
+    candidates = findall(on_front .& (lake_reliability .>= target))
+    return candidates[argmax(mean_release[candidates])]
+end
+best_plan = most_release_on_front(0.9)
+same_mean = findall(mean_release .== mean_release[best_plan])
+
+p_front = scatter(mean_release, lake_reliability, color=:gray70, markersize=4,
+    markerstrokewidth=0, label="release plans",
+    xlabel="Mean P release (μg/L per year)", ylabel="Reliability",
+    legend=:bottomleft)
+plot!(p_front, mean_release[front_order], lake_reliability[front_order],
+    color=cb_vermillion, linewidth=3, marker=:circle, markersize=6,
+    label="non-dominated")
+hline!(p_front, [0.9], color=:black, linestyle=:dot, linewidth=2,
+    label="reliability 0.9")
+scatter!(p_front, [mean_release[best_plan]], [lake_reliability[best_plan]],
+    color=cb_blue, markersize=11, markershape=:star5,
+    label="most release at 0.9")
+plot!(p_front, size=(1100, 270), xlims=(0, 10.2), ylims=(-0.03, 1.05),
+    left_margin=12mm, right_margin=8mm, bottom_margin=12mm, top_margin=5mm)
+```
+
+`{julia} count(on_front)` of `{julia} n_lake_plans` plans are non-dominated. At the starred plan's mean release (`{julia} num(mean_release[best_plan])` μg/L per year), timing alone moves reliability from `{julia} two(minimum(lake_reliability[same_mean]))` to `{julia} two(maximum(lake_reliability[same_mean]))`.
+
+::: {.notes}
+Each gray column is a set of plans with the same mean release but different timing. The front is the part of the upper envelope where more release costs reliability. Reading it left to right: reliability is near 1 at low releases, then falls to zero. The starred plan is the plan on the front with the most release at reliability 0.9; it releases `{julia} num(early_release[best_plan])` μg/L per year in years 1–50 and `{julia} num(late_release[best_plan])` in years 51–100. At its mean release it is also the most reliable timing; the least reliable releases `{julia} num(early_release[same_mean[argmin(lake_reliability[same_mean])]])` and then `{julia} num(late_release[same_mean[argmin(lake_reliability[same_mean])]])`.
+:::
+
+## Choosing From the Front
+
+Two positions on **when** the value judgment is made:
+
+- ***A priori***: agree on weights or limits first, then optimize. Fast and repeatable, but the weights or limits are chosen before anyone has seen what they cost.
+- ***A posteriori***: find the front first, then decide which tradeoff is acceptable. The cost of each choice is visible, but the front can be expensive to find, and hard to read beyond three objectives.
+
+***Is the starred plan the optimum?***
+
+::: {.notes}
+It is the optimum only for someone who has already decided that 0.9 reliability is the right target. A town that values the lake more would pick a plan to the left; one that values release more would accept less reliability.
+:::
+
+# Deep Uncertainty
+
+## What Will CO~2~ Emissions Be in 2100?
+
+```{julia}
+#| label: fig-co2
+#| fig-cap: "Global CO₂ emissions from fossil fuels and land use (Global Carbon Budget 2025)."
+#| echo: true
+#| code-fold: true
+
+budget_file = joinpath("data", "climate",
+    "Global_Carbon_Budget_2025_v0.6-2.xlsx")
+budget_sheet = XLSX.readtable(budget_file, "Global Carbon Budget",
+    first_row=22)
+carbon_budget = DataFrame(budget_sheet)
+# Columns 2 and 3: fossil-fuel and land-use emissions, in Gt carbon per year
+fossil_emissions = carbon_budget[:, 2]
+land_use_emissions = carbon_budget[:, 3]
+# Gt carbon to Gt CO₂, with the workbook's conversion factor
+co2_emissions = (fossil_emissions .+ land_use_emissions) .* 3.664
+p_co2 = plot(carbon_budget.Year, co2_emissions, color=:black,
+    xlabel="Year", ylabel="CO₂ (Gt/yr)")
+plot!(p_co2, size=(1100, 360), left_margin=12mm, right_margin=8mm,
     bottom_margin=12mm, top_margin=5mm)
 ```
 
-From 0 it stops at the local minimum (`{julia} three(path_left[end])`); from 1, at the global one (`{julia} three(path_right[end])`).
+Answer in the poll.
+
+## Why Can't We Agree?
+
+Future emissions depend on things that are hard to forecast: economic output, technological change, and policy.
+
+When there is no consensus probability for an uncertainty, it is a **deep uncertainty**.
+
+Stochastic programming assumes the scenarios come with probabilities. Here, the probabilities are what we cannot agree on.
 
 ::: {.notes}
-The update is x(n+1) = x(n) minus the step size times the slope. The method only moves in the direction in which the objective decreases, so it cannot reach a lower minimum on the other side of a local maximum. The step size also affects the result: too large a step can jump past a minimum or diverge. Neither failure announces itself: the algorithm just returns a number.
+Different answers can come from different, defensible beliefs about the economy and policy. Deep uncertainty is not the same as "very uncertain": it means experts disagree about the distribution itself, and often about the model and about how to value the outcomes too. For the lake, the recycling steepness and the loss rate have not been measured, and the inflow distribution depends on land use decades from now.
 :::
 
-## What Can Go Wrong With Search?
-
-:::: {.columns}
-::: {.column width=50%}
-They work on any model, but can:
-
-- need **many evaluations**;
-- stop at **local optima**;
-- fail if not **tuned**;
-- fail with **no warning**.
-:::
-::: {.column width=50%}
-![](figures/gradient-descent-meme.jpeg)
-:::
-::::
-
-::: {.notes}
-Each model run of the lake simulation-optimization below is 1,000 hundred-year simulations, and the search makes 10,000 of them, so evaluations are not free. How would you know whether the search found the optimum, when there is no relaxation bound or optimality gap?
-:::
-
-# Simulation-Optimization of the Lake
-
-## Simulation-Optimization
-
-:::: {.columns}
-::: {.column width=45%}
-**Simulation-optimization** uses a simulation model to map decisions and other inputs to outcomes, and a search algorithm to look for good decisions.
-:::
-::: {.column width=55%}
-![](figures/math-model.png)
-:::
-::::
-
-::: {.notes}
-The search only uses model runs, so it can be applied almost anywhere, which is also why it can rarely guarantee anything.
-:::
-
-## Lake Problem Settings
-
-```{julia}
-#| echo: true
-#| code-fold: true
-#| output: false
-
-recycling_exponent = 2.5      # q
-loss_rate = 0.4               # b
-n_years = 100                 # T
-
-# Tipping threshold: the phosphorus level where recycling exactly balances the loss
-x_crit = find_zero(x -> x^recycling_exponent / (1 + x^recycling_exponent) - loss_rate * x,
-    (0.1, 1.5))
-
-# Share of inflow sequences in which the lake ends the horizon above the threshold.
-# The parameters are arguments, so the inner loop compiles to fast code.
-function share_tipped(releases, inflows, recycling_exponent, loss_rate, threshold)
-    n_years, n_sequences = size(inflows)
-    n_tipped = 0
-    for j in 1:n_sequences
-        lake_P = 0.0
-        for t in 1:n_years
-            recycled = lake_P^recycling_exponent / (1 + lake_P^recycling_exponent)
-            lake_P = lake_P + releases[t] + inflows[t, j] + recycled - loss_rate * lake_P
-        end
-        if lake_P > threshold
-            n_tipped += 1
-        end
-    end
-    return n_tipped / n_sequences
-end
-share_tipped(releases, inflows) =
-    share_tipped(releases, inflows, recycling_exponent, loss_rate, x_crit)
-
-Random.seed!(1)
-train_inflows = rand(LogNormal(log(0.03), 0.5), n_years, 1000)    # what the search sees
-Random.seed!(99)
-fresh_inflows = rand(LogNormal(log(0.03), 0.5), n_years, 10_000)  # fresh, for checking
-
-# Search bounds: row 1 holds each year's lowest release, row 2 its highest
-release_bounds = zeros(2, n_years)
-release_bounds[2, :] .= 0.1
-```
-
-- Decisions: a release $a_t \in [0, 0.1]$ for each of $T = 100$ years: **100 variables**.
-- Objective: maximize mean release. Constraint: $\mathbb{P}[X_{T+1} > X_\text{crit}] \leq 0.1$, over 1,000 inflow sequences.
-- Model: $q = 2.5$ (recycling exponent), $b = 0.4$ (loss rate), $y_t \sim \text{LogNormal}(\log 0.03,\ 0.5)$.
-- Search: differential evolution, 10,000 model evaluations.
-
-::: {.notes}
-This is the same lake model, with one difference in the constraint: it only looks at whether the lake is above the threshold at the end of the 100 years. Every candidate plan is scored on the same 1,000 inflow sequences. A second, separate set of 10,000 sequences is held back to check the plans the search returns, which is the out-of-sample idea from model validation.
-:::
-
-## A Known-Answer Check
-
-```{julia}
-#| echo: true
-#| code-fold: true
-#| output: false
-
-# The search, with sense = 1 to minimize mean release or -1 to maximize it
-function lake_search(sense, seed)
-    Random.seed!(seed)
-    # Return (objective, inequality constraints <= 0, equality constraints)
-    function objective(releases)
-        excess_risk = share_tipped(releases, train_inflows) - 0.1
-        return (sense * mean(releases), [excess_risk], zeros(1))
-    end
-    result = Metaheuristics.optimize(objective, release_bounds,
-        DE(options=Options(f_calls_limit=10_000, seed=seed)))
-    return minimizer(result)
-end
-
-# Minimizing release: the true answer is to release nothing
-known_answer = [lake_search(1, seed) for seed in 1:2]
-```
-
-Ask a question with a **known answer**: *minimize* release, subject to the same constraint. The answer is **0**.
-
-After 10,000 model runs, the search returns mean releases of `{julia} four(mean(known_answer[1]))` and `{julia} four(mean(known_answer[2]))` (seeds 1 and 2).
-
-::: {.notes}
-We picked a problem whose answer we know, zero release, and the search did not find it: it stopped at mean releases of `{julia} four(mean(known_answer[1]))` and `{julia} four(mean(known_answer[2]))`, likely because 10,000 evaluations are too few for 100 decision variables. If the code had a sign error and we did not know the answer, this run would have looked plausible.
-:::
-
-## Maximizing Release With 100 Variables
-
-```{julia}
-#| label: fig-lake-search
-#| fig-cap: "Releases chosen by the search (seed 1) and the best constant release."
-#| echo: true
-#| code-fold: true
-
-searched = [lake_search(-1, seed) for seed in 1:2]
-searched_fresh = [share_tipped(plan, fresh_inflows) for plan in searched]
-
-# Best single constant release meeting the constraint on the training samples (bisection)
-function best_constant(inflows)
-    low, high = 0, 0.1
-    for iteration in 1:40
-        middle = (low + high) / 2
-        if share_tipped(fill(middle, n_years), inflows) <= 0.1
-            low = middle                  # meets the limit: the answer is at least middle
-        else
-            high = middle                 # too risky: the answer is below middle
-        end
-    end
-    return low
-end
-constant_release = best_constant(train_inflows)
-constant_fresh = share_tipped(fill(constant_release, n_years), fresh_inflows)
-
-p_search = plot(1:n_years, searched[1], color=cb_vermillion, linewidth=2,
-    label="search (100 variables)", xlabel="Year", ylabel="P release")
-hline!(p_search, [constant_release], color=cb_blue, linestyle=:dash,
-    label="best constant release")
-plot!(p_search, size=(1100, 320), legend=:topleft, ylims=(0, 0.1), left_margin=12mm,
-    right_margin=8mm, bottom_margin=12mm, top_margin=5mm)
-```
-
-On 10,000 fresh inflow sequences, the search's plans tip the lake in a share of `{julia} two(searched_fresh[1])` and `{julia} two(searched_fresh[2])` of them, against a limit of 0.1.
-
-::: {.notes}
-Now maximizing, as intended. The plans meet the constraint on the 1,000 inflow sequences the search saw, but on fresh inflow sequences they tip the lake far more often than allowed: the search found plans that happen to meet the constraint on these particular sequences. That is overfitting, as in calibration. More evaluations do not fix it, because the search still sees only these 1,000 sequences.
-:::
-
-## One Decision Variable Instead of 100
-
-| Plan | Mean release | Tipped, fresh inflow sequences |
-|:--|--:|--:|
-| Search, seed 1 | `{julia} four(mean(searched[1]))` | `{julia} two(searched_fresh[1])` |
-| Search, seed 2 | `{julia} four(mean(searched[2]))` | `{julia} two(searched_fresh[2])` |
-| **Best constant release** | **`{julia} four(constant_release)`** | **`{julia} three(constant_fresh)`** |
-
-Chosen on the same 1,000 inflow sequences as the searches, the best constant release tips the lake in a share of `{julia} three(constant_fresh)` of the fresh ones, close to the 0.1 limit.
-
-::: {.notes}
-The constant release was found by bisection: a one-dimensional search we can actually solve. Fewer decision variables means the search can converge, and the result is easier to explain to a lake manager. This is the idea behind decision rules: write the release as a simple function of the lake's state, with a few parameters to search over, instead of 100 free numbers.
-:::
-
-## End-of-Horizon Effects
-
-```{julia}
-#| echo: false
-#| output: false
-
-# Two-part plan: release `early` every year except the last n_late years, which get `late`
-function two_part_plan(early, late, n_late)
-    releases = zeros(n_years)
-    for t in 1:n_years
-        if t <= n_years - n_late
-            releases[t] = early
-        else
-            releases[t] = late
-        end
-    end
-    return releases
-end
-
-# Best two-part plan meeting the constraint, over a grid of early and late releases
-function best_two_part(inflows, n_late)
-    best_mean, best_early, best_late = 0, 0, 0
-    for early in 0.030:0.0005:0.045
-        for late in 0:0.005:0.1
-            releases = two_part_plan(early, late, n_late)
-            mean_release = mean(releases)
-            if mean_release > best_mean && share_tipped(releases, inflows) <= 0.1
-                best_mean, best_early, best_late = mean_release, early, late
-            end
-        end
-    end
-    return best_mean, best_early, best_late
-end
-n_late_years = 5
-two_part_mean, early_release, late_release = best_two_part(train_inflows, n_late_years)
-two_part_releases = two_part_plan(early_release, late_release, n_late_years)
-late_fresh = share_tipped(two_part_releases, fresh_inflows)
-
-# How much the chosen constant release's tipping share on the fresh sequences
-# depends on which 100 training sequences were drawn
-sample_risk = zeros(8)
-for s in 1:8
-    Random.seed!(100 + s)
-    small_sample = rand(LogNormal(log(0.03), 0.5), n_years, 100)
-    small_sample_release = best_constant(small_sample)
-    sample_risk[s] = share_tipped(fill(small_sample_release, n_years), fresh_inflows)
-end
-```
-
-Allow a different release in the last 5 years, and the best plan releases **`{julia} four(early_release)`** for 95 years, then **`{julia} three(late_release)`**.
-
-::: {.fragment .fade-in}
-The model ends before the lake can respond, so the optimizer raises releases in the final years, whose consequences fall outside the model.
-
-The number of inflow sequences, the number of evaluations, the horizon and the constraint all shape the "optimum" the search returns.
-:::
-
-::: {.notes}
-The constraint only checks the lake at the end of year 100, and phosphorus released in the last few years has not had time to push the lake over the threshold. So the best two-part plan raises the release in the last 5 years from `{julia} four(early_release)` to `{julia} three(late_release)`. The number of inflow sequences also changes the result. When the constant release is chosen from only 100 inflow sequences, its tipping share on the 10,000 fresh sequences ranges from `{julia} two(minimum(sample_risk))` to `{julia} two(maximum(sample_risk))` across eight draws, against the 0.1 limit. On the fresh sequences, this two-part plan tips the lake in a share of `{julia} two(late_fresh)`.
-:::
-
-# An Optimum Is Only As Good As Its Model
-
-## Why "Optimum" in Quotes?
+## Shallow and Deep Uncertainty
 
 ::: {.quote}
-The **optimal solution of a model is not an optimal solution of a problem unless the model is a perfect representation of the problem**, which it never is.
+> It ain't what you don't know that gets you into trouble. It's what you know for sure that just ain't so.
+
+::: {.cite}
+-- Often attributed to Mark Twain (apocryphal)
+:::
+:::
+
+- **Known knowns**: certain.
+- **Known unknowns**: "shallow" with agreed probabilities, "deep" without.
+- **Unknown unknowns**: "deep".
+
+::: {.notes}
+The categories are best known from Donald Rumsfeld's February 2002 Pentagon briefing; defense engineers and NASA used them for decades before. Optimization assumes known knowns and shallow known unknowns: the model, the parameters and the probabilities are treated as known.
+:::
+
+# Robustness
+
+## Preparing for One Predicted Future
+
+::: {.quote}
+> It helps us little, and may harm us much, to prepare perfectly for an imperfectly-predicted future.
 
 ::: {.cite}
 --- @Ackoff1979-ix
 :::
 :::
 
+A plan is **robust** if it performs acceptably across many plausible **states of the world** (sets of factor values), not only the one it was optimized for.
+
 ::: {.notes}
-The lake shows the search side of it: the optimizer exploits gaps between the model and the problem, like the horizon and the particular inflow sequences.
+Ackoff's point is about the predict-and-prepare approach: an optimal plan is prepared for one predicted future, and its value depends on how good the prediction is. A state of the world is one set of values for the uncertain factors.
+:::
+
+## States of the World for the Lake
+
+500 states, each factor drawn uniformly from its range:
+
+| Factor | Range | Baseline |
+|:--|:--|--:|
+| Recycling steepness $q$ | 7–9 | 8 |
+| Loss rate $s$ | 0.55–0.65 | 0.6 |
+| Median inflow | 2–4 μg/L per year | 3 |
+| Inflow variability $\sigma$ | 0.25–0.75 | 0.5 |
+
+**Robustness**: the share of states with reliability ≥ 0.9.
+
+::: {.notes}
+Robustness here is a satisficing measure: a plan "works" in a state of the world if it meets the reliability target there, and robustness counts the states in which it works. The other common position is regret: how much worse a plan does in each state than the best plan for that state would have done, or than its own baseline performance. Satisficing is easier to explain and needs only a target. The ranges are judgments too, and the factors are drawn independently.
+:::
+
+## Four Release Plans
+
+```{julia}
+#| echo: false
+#| output: asis
+
+# The 0.9, 0.97 and 0.99 plans: the front plans with the most
+# release at reliability of at least 0.9, 0.97 and 0.99; then zero release
+robust_labels = ["0.9 plan", "0.97 plan", "0.99 plan", "zero release"]
+robust_targets = [0.9, 0.97, 0.99]
+n_robust = length(robust_labels)
+robust_early = zeros(n_robust)
+robust_late = zeros(n_robust)
+robust_base = zeros(n_robust)
+for k in 1:3
+    plan = most_release_on_front(robust_targets[k])
+    robust_early[k] = early_release[plan]
+    robust_late[k] = late_release[plan]
+    robust_base[k] = lake_reliability[plan]
+end
+robust_base[4] = reliability(zeros(n_years), inflows, s_base, r_base, m_base,
+    q_base, P_crit_base)
+
+println("| Plan | Years 1–50 | Years 51–100 | Baseline reliability |")
+println("|:--|--:|--:|--:|")
+for k in 1:n_robust
+    println("| ", robust_labels[k], " | ", num(robust_early[k]), " | ",
+        num(robust_late[k]), " | ", two(robust_base[k]), " |")
+end
+```
+
+Releases in μg/L per year. The first three are the front plans with the most release at reliability of at least 0.9, 0.97 and 0.99; zero release is a reference.
+
+::: {.notes}
+The 0.9 plan is the starred plan from the front: `{julia} num(robust_early[1])` μg/L per year in both periods. Zero release is a reference, not a front plan: other plans release more at the same reliability.
+:::
+
+## How Robust Are Four Release Plans?
+
+```{julia}
+#| label: fig-robustness
+#| fig-cap: "Robustness of four release plans across 500 states of the world."
+#| echo: true
+#| code-fold: true
+
+# Factor ranges: recycling steepness q, loss rate s, median inflow, σ
+factor_low = [7, 0.55, 2, 0.25]
+factor_high = [9, 0.65, 4, 0.75]
+
+# One set of standard normal draws, reused for every state and plan: a
+# LogNormal(log(median), σ) draw is exp(log(median) + σ z) for a standard
+# normal draw z
+Random.seed!(11)
+standard_draws = randn(n_years, 1000)
+
+# 500 states of the world, each factor drawn uniformly and independently
+Random.seed!(1)
+n_states = 500
+states = zeros(n_states, 4)
+for k in 1:4
+    states[:, k] = rand(Uniform(factor_low[k], factor_high[k]), n_states)
+end
+
+# Reliability of a release schedule in one state of the world
+function state_reliability(release, factors)
+    q, s, median_inflow, variability = factors
+    inflow = exp.(log(median_inflow) .+ variability .* standard_draws)
+    P_crit = threshold(s, r_base, m_base, q)
+    return reliability(release, inflow, s, r_base, m_base, q, P_crit)
+end
+
+reliability_by_state = zeros(n_states, n_robust)
+for k in 1:n_robust
+    release = release_schedule(robust_early[k], robust_late[k])
+    for i in 1:n_states
+        reliability_by_state[i, k] = state_reliability(release, states[i, :])
+    end
+end
+
+# Robustness: the share of states in which each plan meets the 0.9 target
+robustness = vec(mean(reliability_by_state .>= 0.9, dims=1))
+robust_release = (robust_early .+ robust_late) ./ 2
+
+robust_colors = [cb_vermillion, cb_orange, cb_blue, :black]
+p_robust = scatter(robust_release, robustness, color=robust_colors,
+    markersize=10, xlabel="Mean P release (μg/L per year)",
+    ylabel="Robustness", xlims=(-0.3, 6), ylims=(0.3, 1))
+# Label placement: right of the zero-release point, above or below the
+# others so labels don't collide
+label_shift_x = [0, 0, 0, 0.15]
+label_shift_y = [-0.06, -0.06, 0.06, 0]
+label_align = [:center, :center, :center, :left]
+for k in 1:n_robust
+    label_x = robust_release[k] + label_shift_x[k]
+    label_y = robustness[k] + label_shift_y[k]
+    label_text = text(robust_labels[k], 16, label_align[k], plot_font)
+    annotate!(p_robust, label_x, label_y, label_text)
+end
+plot!(p_robust, size=(1100, 350), left_margin=12mm, right_margin=8mm,
+    bottom_margin=12mm, top_margin=5mm)
+```
+
+The 0.9 plan has a robustness of only `{julia} two(robustness[1])`.
+
+::: {.notes}
+The 0.99 plan gives up about `{julia} Int(round(100 * (1 - robust_release[3] / robust_release[1])))` percent of the 0.9 plan's release for about `{julia} Int(round(100 * (robustness[3] - robustness[1])))` percentage points of robustness; the zero-release plan is the most robust of the four but releases nothing. Even releasing nothing misses the target in `{julia} count(reliability_by_state[:, 4] .< 0.9)` states of the world: there the non-point inflows alone push the lake past its threshold in more than 10% of the inflow sequences. Every state and plan uses the same underlying random inflow draws, scaled to that state's median and variability, so differences between plans come from the plans, not from different random draws. Another seed for the states would give somewhat different values.
+:::
+
+## Robustness Is Another Objective
+
+- The plan with the most release at reliability 0.9 for the baseline lake is the **least robust** of the four plans tested.
+- Among these four, less release means more robustness, so choosing among them is another tradeoff and another value judgment.
+- Robustness is the share of sampled states of the world in which a plan meets the target, not a probability that it will.
+
+::: {.notes}
+The plan with the most release at reliability 0.9 just meets 0.9 under the baseline values, so a state slightly worse than the baseline puts it below the target. Ackoff made a related point: because optimal solutions are "very seldom made adaptive" to changing conditions, they "frequently become less effective than were the often more robust solutions that they replace." The robustness number also depends on the ranges we chose for the factors.
+:::
+
+# An Optimum Is Only As Good As Its Model
+
+## Two Stacks, Three Receptors
+
+```{julia}
+#| label: fig-plume-site
+#| fig-cap: "The two stacks and three receptors from the emissions LP; the wind blows left to right."
+#| echo: true
+#| code-fold: true
+
+standard = 196                            # 1-hour SO₂ standard  [µg/m³]
+stack_location = [(0, 0), (1.5, 200)]     # (downwind [km], crosswind [m])
+emission = [50, 40]                       # uncontrolled emissions  [g/s]
+receptor_name = ["A", "B", "C"]
+receptor_location = [(2.5, 0), (4.5, 120), (4, 250)]
+cost = [20, 30] .* emission   # [$1000/yr per unit fraction removed]
+
+p_site = scatter(first.(stack_location), last.(stack_location), color=:black,
+    markershape=:utriangle, markersize=12,
+    xlabel="Downwind (km)", ylabel="Crosswind (m)")
+scatter!(p_site, first.(receptor_location), last.(receptor_location),
+    color=cb_blue, markersize=10)
+stack_text = ["Stack 1, 50 g/s", "Stack 2, 40 g/s"]
+for i in 1:2
+    annotate!(p_site, stack_location[i][1], stack_location[i][2] + 50,
+        text(stack_text[i], 14, :center, plot_font))
+end
+for j in 1:3
+    annotate!(p_site, receptor_location[j][1] + 0.12, receptor_location[j][2],
+        text("Receptor " * receptor_name[j], 14, :left, plot_font))
+end
+plot!(p_site, size=(1100, 240), xlims=(-0.5, 5.6), ylims=(-60, 320),
+    left_margin=12mm, right_margin=8mm, bottom_margin=12mm, top_margin=5mm)
+```
+
+- Effective height 41 m; wind 2.5 m/s; limit 196 µg/m³ at each receptor.
+- Decisions $R_1$, $R_2$: the fraction of each stack's SO$_2$ removed, costing $1000 R_1 + 1200 R_2$ (\$1000/yr).
+
+## The Class F Plan
+
+```{julia}
+#| echo: true
+#| code-fold: true
+#| output: false
+
+# Martin (1976): sigma_y = a x^0.894, sigma_z = c x^d + f, with x in km
+stability_coefs = Dict(
+    "B" => (; a=156, c_near=106.6, d_near=1.149, f_near=3.3,
+        c_far=108.2, d_far=1.098, f_far=2),
+    "D" => (; a=68, c_near=33.2, d_near=0.725, f_near=-1.7,
+        c_far=44.5, d_far=0.516, f_far=-13),
+    "F" => (; a=34, c_near=14.35, d_near=0.740, f_near=-0.35,
+        c_far=62.6, d_far=0.180, f_far=-48.6))
+
+# Ground-level concentration [µg/m³] per g/s emitted, under a stability class
+function ground_ugm3(xk, y, coef; H=41, u_wind=2.5)
+    if xk <= 0.05
+        return 0                # upwind, or too close for the formula
+    end
+    sy = coef.a * xk^0.894
+    if xk < 1
+        sz = coef.c_near * xk^coef.d_near + coef.f_near
+    else
+        sz = coef.c_far * xk^coef.d_far + coef.f_far
+    end
+    return 1 / (π * u_wind * sy * sz) * exp(-y^2 / (2sy^2)) *
+        exp(-H^2 / (2sz^2)) * 1e6
+end
+
+# Transmission factors [µg/m³ per g/s] (rows: receptors), rounded to 0.1
+function transmission(coef)
+    t = zeros(3, 2)
+    for j in 1:3
+        for i in 1:2
+            downwind = receptor_location[j][1] - stack_location[i][1]
+            crosswind = receptor_location[j][2] - stack_location[i][2]
+            t[j, i] = round(ground_ugm3(downwind, crosswind, coef); digits=1)
+        end
+    end
+    return t
+end
+
+function emissions_plan(t)
+    model = Model(HiGHS.Optimizer)
+    set_silent(model)
+    @variable(model, 0 <= removal[i in 1:2] <= 1)
+    @objective(model, Min, sum(cost[i] * removal[i] for i in 1:2))
+    @constraint(model, limit[j in 1:3],
+        sum(t[j, i] * emission[i] * (1 - removal[i]) for i in 1:2) <= standard)
+    optimize!(model)
+    return value.(removal), objective_value(model), shadow_price.(limit)
+end
+
+t_F = transmission(stability_coefs["F"])
+removal_F, cost_F, prices_F = emissions_plan(t_F)
+# Cost in $M/yr to one decimal, from $1000/yr
+millions(annual_cost) = @sprintf("%.1f", annual_cost / 1000)
+```
+
+```{julia}
+#| echo: false
+#| output: asis
+
+# The class F LP, with coefficients from the rounded transmission factors
+from_stack = t_F .* emission'                     # [µg/m³] at each receptor
+required = from_stack * [1, 1] .- standard        # reduction needed  [µg/m³]
+whole(x) = Int(round(x))
+println("\$\$\\begin{alignedat}{3}")
+println("& \\min_{R_1, R_2} & \\quad 1000 R_1 + 1200 R_2 & \\\\")
+println("& \\text{subject to:} & $(whole(from_stack[1, 1])) R_1 &\\geq $(whole(required[1])) & \\quad \\text{(C1: receptor A)} \\\\")
+println("& & $(whole(from_stack[2, 1])) R_1 + $(whole(from_stack[2, 2])) R_2 &\\geq $(whole(required[2])) & \\quad \\text{(C2: receptor B)} \\\\")
+println("& & $(whole(from_stack[3, 1])) R_1 + $(whole(from_stack[3, 2])) R_2 &\\geq $(whole(required[3])) & \\quad \\text{(C3: receptor C)} \\\\")
+println("& & 0 \\leq R_1, R_2 \\leq 1 &")
+println("\\end{alignedat}\$\$")
+```
+
+On a clear night (class F), the optimum is $R_1$ = `{julia} two(removal_F[1])`, $R_2$ = `{julia} two(removal_F[2])`, for \$`{julia} millions(cost_F)`M per year.
+
+::: {.notes}
+The plume's stability class enters only through the transmission factors: different weather gives different factors, and so a different LP.
 :::
 
 ## The Plan by Stability Class
@@ -478,218 +710,225 @@ The lake shows the search side of it: the optimizer exploits gaps between the mo
 #| code-fold: true
 #| output: false
 
-# The two-stack, three-receptor emissions LP, with the plume's stability class varied
-# (Pasquill-Gifford dispersion coefficients; class F is the base case)
-# sigma_y = a x^0.894, sigma_z = c x^d + f (x in km; c, d, f differ below/above 1 km)
-stability_coefs = Dict(
-    "B" => (a=156, c_near=106.6, d_near=1.149, f_near=3.3,
-        c_far=108.2, d_far=1.098, f_far=2),
-    "D" => (a=68, c_near=33.2, d_near=0.725, f_near=-1.7,
-        c_far=44.5, d_far=0.516, f_far=-13),
-    "F" => (a=34, c_near=14.35, d_near=0.740, f_near=-0.35,
-        c_far=62.6, d_far=0.180, f_far=-48.6))
-
-# Ground-level concentration [µg/m³] per g/s emitted, with reflection at the ground
-function ground_ugm3(downwind_km, crosswind_m, coefs; stack_height=41, wind_speed=2.5)
-    if downwind_km <= 0.05
-        return 0                # upwind of the stack, or too close for the formula
-    end
-    sigma_y = coefs.a * downwind_km^0.894
-    if downwind_km < 1
-        sigma_z = coefs.c_near * downwind_km^coefs.d_near + coefs.f_near
-    else
-        sigma_z = coefs.c_far * downwind_km^coefs.d_far + coefs.f_far
-    end
-    centerline = 1 / (2 * pi * wind_speed * sigma_y * sigma_z)
-    crosswind_spread = exp(-crosswind_m^2 / (2 * sigma_y^2))
-    reflection = 2 * exp(-stack_height^2 / (2 * sigma_z^2))  # plume plus ground image
-    return centerline * crosswind_spread * reflection * 1e6  # g/m³ to µg/m³
-end
-
-standard = 196
-stack_location = [(0, 0), (1.5, 200)]                # (downwind km, crosswind m)
-receptor_location = [(2.5, 0), (4.5, 120), (4, 250)]
-emission = [50, 40]
-# R_1, R_2: the fraction of each stack's SO₂ removed
-cost = [20, 30] .* emission                       # [$1000/yr per unit fraction removed]
-
-# Concentration at each receptor (rows) per g/s emitted from each stack (columns)
-function transmission(coefs)
-    transmission_matrix = zeros(3, 2)
-    for j in 1:3
-        for i in 1:2
-            downwind_km = receptor_location[j][1] - stack_location[i][1]
-            crosswind_m = receptor_location[j][2] - stack_location[i][2]
-            transmission_matrix[j, i] = ground_ugm3(downwind_km, crosswind_m, coefs)
-        end
-    end
-    return transmission_matrix
-end
-
-function emissions_plan(transmission_matrix)
-    model = Model(HiGHS.Optimizer)
-    set_silent(model)
-    @variable(model, 0 <= removal[i in 1:2] <= 1)
-    @objective(model, Min, sum(cost[i] * removal[i] for i in 1:2))
-    @constraint(model, limit[j in 1:3],
-        sum(transmission_matrix[j, i] * emission[i] * (1 - removal[i]) for i in 1:2) <= standard)
-    JuMP.optimize!(model)                         # Metaheuristics also exports optimize!
-    return value.(removal), objective_value(model), shadow_price.(limit)
-end
-
 classes = ["F", "D", "B"]
 removals = zeros(3, 2)
-plan_cost = zeros(3)
+class_cost = zeros(3)
 binding = fill("", 3)
-for k in 1:length(classes)
-    transmission_matrix = transmission(stability_coefs[classes[k]])
-    removal, total_cost, prices = emissions_plan(transmission_matrix)
+for k in 1:3
+    t = transmission(stability_coefs[classes[k]])
+    removal, total_cost, prices = emissions_plan(t)
     removals[k, :] = removal
-    plan_cost[k] = total_cost
-    is_binding = abs.(prices) .> 1e-6             # constraints with a nonzero shadow price
+    class_cost[k] = total_cost
+    is_binding = abs.(prices) .> 1e-6       # nonzero shadow price
     if any(is_binding)
         binding[k] = join(["C1", "C2", "C3"][is_binding], ", ")
     else
         binding[k] = "none"
     end
 end
+uncontrolled_B = transmission(stability_coefs["B"]) * emission   # [µg/m³]
 ```
 
 ```{julia}
 #| echo: false
 #| output: asis
 
-class_label = Dict("F" => "F (base case)", "D" => "D", "B" => "B")
-println("| Stability class | \$R_1\$, \$R_2\$ | Cost | Binding constraints |")
-println("|:--|:--|--:|:--|")
-# Zero prints as a whole number; removal fractions and $M/yr to two decimals
-function show_removal(removal)
-    if abs(removal) < 1e-9
-        return "0"
-    end
-    return @sprintf("%.2f", removal)
-end
-function show_cost(annual_cost)
-    if abs(annual_cost) < 1e-6
-        return "\\\$0"
-    end
-    return "\\\$" * @sprintf("%.2f", annual_cost / 1000) * "M/yr"
-end
-for k in 1:length(classes)
-    class_text = class_label[classes[k]]
-    removal_text = show_removal(removals[k, 1]) * ", " * show_removal(removals[k, 2])
-    cost_text = show_cost(plan_cost[k])
-    println("| $(class_text) | $(removal_text) | $(cost_text) | $(binding[k]) |")
+class_label = Dict("F" => "F (clear night)", "D" => "D (overcast)",
+    "B" => "B (sunny afternoon)")
+println("| Stability class | \$R_1\$ | \$R_2\$ | Cost (\\\$M/yr) | Binding constraints |")
+println("|:-----------|----:|----:|-----:|:---------|")
+for k in 1:3
+    println("| ", class_label[classes[k]], " | ", two(removals[k, 1]), " | ",
+        two(removals[k, 2]), " | ", millions(class_cost[k]), " | ",
+        binding[k], " |")
 end
 ```
 
-C1, C2 and C3 are the limits at receptors A, B and C. Only the stability class changed; the stacks, receptors, costs and standard are the same.
+Only the stability class changed; the stacks, receptors, costs and standard are the same.
 
 ::: {.notes}
-Only the description of the atmosphere changes. The removals, the cost and even which constraints bind all change with the stability class, and under class B the stacks already comply.
+Only the description of the atmosphere changes, through the transmission factors. Under class D, $R_1$ falls from `{julia} two(removals[1, 1])` to `{julia} two(removals[2, 1])` while $R_2$ stays at `{julia} two(removals[1, 2])`, and the binding constraints change from C2 and C3 to C1 and C3. Under class B, a sunny afternoon, the plumes reach the ground close to the stacks, and with no removal the highest concentration at a receptor is `{julia} Int(round(maximum(uncontrolled_B)))` µg/m³, below the standard.
 :::
 
 ## Testing Plans Across Stability Classes
 
 ```{julia}
+#| echo: true
+#| code-fold: true
+#| output: false
+
+# Each plan evaluated under another stability class: concentrations at A, B, C
+function check_plan(plan_class, test_class)
+    plan_row = findfirst(classes .== plan_class)
+    t_test = transmission(stability_coefs[test_class])
+    return t_test * (emission .* (1 .- removals[plan_row, :]))
+end
+tests = [("F", "D"), ("F", "B"), ("D", "F")]
+test_concentrations = zeros(3, 3)        # rows: tests; columns: A, B, C
+for k in 1:3
+    test_concentrations[k, :] = check_plan(tests[k][1], tests[k][2])
+end
+```
+
+```{julia}
 #| echo: false
 #| output: asis
 
-# Each plan evaluated under another stability class: concentrations at receptors A, B, C
-function check_plan(plan_class, test_class)
-    plan_row = findfirst(classes .== plan_class)
-    test_transmission = transmission(stability_coefs[test_class])
-    return test_transmission * (emission .* (1 .- removals[plan_row, :]))
-end
-f_plan_on_d = check_plan("F", "D")
-f_plan_on_b = check_plan("F", "B")
-d_plan_on_f = check_plan("D", "F")
-# Concentrations rounded to whole µg/m³, e.g. "57 / 129 / 156"
-show_concentrations(concentrations) = join(Int.(round.(concentrations)), " / ")
-function show_meets_standard(concentrations)
-    if all(concentrations .<= standard)
-        return "yes"
-    end
-    return "no"
-end
-println("| Plan for | Class | A / B / C (µg/m³) | Meets $(standard)? |")
+println("| Plan for class | Tested under class | A / B / C (µg/m³) | Meets standard? |")
 println("|:--|:--|:--|:--|")
-println("| F | D | $(show_concentrations(f_plan_on_d)) | ",
-    "$(show_meets_standard(f_plan_on_d)) |")
-println("| F | B | $(show_concentrations(f_plan_on_b)) | ",
-    "$(show_meets_standard(f_plan_on_b)) |")
-println("| D | F | $(show_concentrations(d_plan_on_f)) | ",
-    "**$(show_meets_standard(d_plan_on_f))** |")
+for k in 1:3
+    concentration_text = join(Int.(round.(test_concentrations[k, :])), " / ")
+    if all(test_concentrations[k, :] .<= standard)
+        meets_text = "yes"
+    else
+        meets_text = "**no**"
+    end
+    println("| ", tests[k][1], " | ", tests[k][2], " | ", concentration_text,
+        " | ", meets_text, " |")
+end
 ```
 
 ::: {.notes}
-A robustness check on a problem we solved exactly. The class D plan exceeds the standard under class F, while the class F plan meets it under the other two classes.
+This is a robustness check on an LP we solved exactly. The class D plan exceeds the standard under class F, while the class F plan meets it under the other two classes. An exact optimum of one LP is optimal only for the conditions that LP describes.
 :::
+
+```{julia}
+#| echo: false
+#| output: false
+
+# Checks behind the claims on the slides
+@assert plan_names[non_dominated] == ["A", "B", "D"]
+# The starred plan is 5 every year, and the most reliable timing at its mean
+@assert early_release[best_plan] == 5 && late_release[best_plan] == 5
+@assert same_mean[argmax(lake_reliability[same_mean])] == best_plan
+# Zero release is not on the front, and the front falls to zero reliability
+@assert !on_front[1] && early_release[1] == 0 && late_release[1] == 0
+@assert lake_reliability[front_order[end]] == 0
+# Each tested plan is the only front plan at its mean release
+for k in 1:3
+    @assert count(on_front .& (mean_release .== robust_release[k])) == 1
+end
+# Robustness rises from the 0.9 plan to the 0.99 plan to zero release
+@assert all(diff(robustness) .> 0)
+# The class F plan, cost and shadow prices match the LP lectures
+@assert two.(removal_F) == ["0.90", "0.67"] && millions(cost_F) == "1.7"
+@assert two.(abs.(prices_F)) == ["0.00", "2.16", "0.36"]
+# Class D: R_2 the same to two decimals, C1 and C3 bind; class B: no removal
+@assert two(removals[1, 2]) == two(removals[2, 2])
+@assert binding == ["C2, C3", "C1, C3", "none"]
+@assert all(removals[3, :] .== 0)
+# The class F plan meets the standard under D and B; the class D plan fails under F
+@assert all(test_concentrations[1:2, :] .<= standard)
+@assert all(test_concentrations[3, :] .> standard)
+```
 
 # Course Synthesis
 
-## Describing Systems {.smaller}
+## Simulating Systems
 
-| Method | Answers | Characteristic error | Check |
-|:--|:--|:--|:--|
+| Method | Answers | Error | Check |
+|:-----------|:-------------|:-----------|:-------------|
 | Forward Euler | DO along a river | $O(\Delta t)$ | Halve the step, the error halves |
-| Monte Carlo | P(exceedance), risk | $O(n^{-1/2})$ | CI half-width; 4× samples halves it |
-| Closed form on a grid | Where and how large the exceedance is | Grid: the peak is sensitive, the area isn't | Refine for the question asked |
+| Monte Carlo | P(exceedance), risk | $O(n^{-1/2})$ | 4× samples halve the CI width |
+| Closed form on a grid | Where the exceedance is, and how large | Peak depends on the grid; area doesn't | Refine for the quantity reported |
+
+::: {.notes}
+Euler and Monte Carlo errors shrink with more computing time, at known rates; discretization error on a grid shrinks too, if the grid is refined for the quantity reported.
+:::
+
+## Calibrating and Testing Models
+
+| Method | Answers | Error | Check |
+|:-----------|:-------------|:-----------|:-------------|
 | Calibration | Parameter values | Doesn't shrink with effort | Controls, held-out data, face validity |
 | Sensitivity analysis | Which inputs drive the outcome | Ranking depends on the assumed ranges | Vary the ranges |
 
 ::: {.notes}
-Euler and Monte Carlo errors shrink with more computing time, at known rates; the grid error does if you refine for the right question; calibration error does not, because more optimization cannot add information the data do not contain.
+Calibration error does not shrink with more computing, because more optimization cannot add information the data do not contain. Sensitivity analysis needs ranges for the inputs, and those are judgments.
 :::
 
-## Prescribing Decisions {.smaller}
+## Linear and Integer Programming
 
-| Method | Answers | Characteristic error | Check |
-|:--|:--|:--|:--|
+| Method | Answers | Error | Check |
+|:-----------|:-------------|:-----------|:-------------|
 | LP | Least-cost plan | Exact, *given* the model | Shadow prices, valid only locally |
-| MIP | Discrete choices | Optimality gap | LP relaxation bound |
-| Stochastic programming | A plan, probabilities known | Choice of scenarios | Re-solve with more scenarios |
-| Dynamic programming | A policy over time | End-of-horizon value | Brute force on a small case |
-| Multiple objectives | Tradeoffs between objectives | Weights set before the tradeoffs are seen | Find the front, then choose |
-| Simulation-optimization | Anything we can simulate | Local optima, horizon, samples | Known answers; fresh samples |
+| MILP | Discrete choices | Optimality gap | LP relaxation bound |
 
 ::: {.notes}
-Most of the optimization half's errors are not about computation: they are about whether the model represents the problem.
+These methods return the optimum of the model they are given (a MILP's within its optimality gap); their other errors are about whether the model represents the problem.
 :::
 
-## Content and Themes {.smaller}
+## Decisions Under Uncertainty
 
-:::: {.columns}
-::: {.column width=45%}
-**Content**:
+| Method | Answers | Error | Check |
+|:-----------|:-------------|:-----------|:-------------|
+| Stochastic programming | A plan, probabilities known | Choice of scenarios | Re-solve with more scenarios |
+| Dynamic programming | A policy over time | End-of-horizon value | Brute force on a small case |
+
+::: {.notes}
+Both return the optimum for the scenarios, probabilities and horizon they are given; their errors are about whether those represent the problem.
+:::
+
+## Searching, Tradeoffs and Robustness
+
+| Method | Answers | Error | Check |
+|:----------|:----------|:------------|:--------------|
+| Simulation-optimization | Anything we can simulate | Silent failure; overfitting | Known answers; fresh samples |
+| Multiple objectives | Tradeoffs | Weights set *a priori* | Find the front, then choose |
+| Robustness | Plans that hold up | Choice of ranges and target | Vary the ranges and the target |
+
+## Course Content
 
 - What is a system? Why are they challenging to understand?
 - Simulation to understand system dynamics.
 - Optimization to make decisions about managing systems.
 - Sensitivity and robustness: what matters, and what holds up?
-:::
-::: {.column width=55%}
-**Themes**:
-
-- Systems can be complex: we often need models to make sense of how they behave and respond.
-- Models are approximations to reality: be mindful of when these are appropriate and when they are too strong.
-- Modeled results *from a sound model* are good starting points for further interrogation. Please do not treat them as the end point!
-:::
-::::
 
 ::: {.notes}
-What students can now do, in the course's learning outcomes: build models of environmental systems; simulate their dynamics; analyze risk and vulnerability; determine management strategies with optimization; identify the tradeoffs between competing objectives; and evaluate modeled outcomes against their assumptions and limits.
+The course's learning outcomes: construct mathematical models of environmental systems; use systems models to simulate dynamics and outcomes; analyze environmental system risk and vulnerabilities; determine strategies for managing systems using optimization; identify the trade-offs that result from competing objectives in environmental decision-making; and evaluate modeled outcomes with respect to model assumptions and limits.
 :::
+
+# Planning With Imperfect Models
+
+## Ackoff on Planning
+
+::: {.quote}
+> No plan ever works exactly as expected because things happen that are not, and could not have been, anticipated.
+
+::: {.cite}
+--- @Ackoff1979-ux
+:::
+:::
+
+- **Participation**: those affected by a plan take part in making it.
+- **Continuity**: revise plans as their performance, surprises, and new information come in.
+- **Learning**: design the system to monitor its own performance and detect departures from expectations.
+
+::: {.notes}
+From Ackoff's companion paper, which proposes replacing predict-and-prepare with "interactive" planning. Its three operating principles are participation, continuity, and planning all parts and levels of a system together (holism); the third bullet is from his idealized design, which builds in "an ability to monitor its environment and its own performance, so it can detect changes from expectations". Ackoff argued that "even carefully developed models cannot deal with such effects because of the complexity of the messy situations that managers face", so the next slide is our connection, not his.
+:::
+
+## Where This Course's Tools Fit
+
+- **Participation**: a front shows those affected what each tradeoff costs before anyone chooses.
+- **Continuity**: recourse decisions and dynamic programming policies respond to what is observed, not only to what was predicted.
+- **Learning**: we use new data, sensitivity analysis and robustness checks to find where a model is wrong.
+
+## Course Themes
+
+- Systems can be complex: often require models to make sense of how they behave and respond to different inputs.
+- Models necessarily are approximations to reality: be mindful of when these are appropriate and when they are too strong.
+- Modeled results *from a sound model* are good starting points for further interrogation. Please do not treat them as the end point!
 
 # Key Takeaways and Upcoming Schedule
 
 ## Key Takeaways
 
 ::: {.incremental}
-- Mathematical programming needs structure that thresholds, feedbacks and uncertain inputs break.
-- **Search algorithms** work on any model we can simulate but cannot certify an optimum; check them on a question with a **known answer**.
-- A search over a few well-chosen decision variables can do better than a search over many.
-- An optimum is only as good as the model behind it: change the description and the plan changes.
+- Competing objectives have no single optimum, only **non-dominated** plans; choosing among them is a value judgment.
+- Under **deep uncertainty**, one measure of **robustness** is the share of plausible states in which a plan meets its target.
+- An optimum holds only for the assumptions behind it; a plan optimized for one set can be the least robust.
+- Plans should be revised as their performance and new information come in.
 :::
 
 ## Next Classes
@@ -700,7 +939,7 @@ What students can now do, in the course's learning outcomes: build models of env
 
 **HW9**: due tomorrow (Thursday, Dec 3) at 9pm.
 
-**Quiz 6**: Monday, Dec 7. Covers stochastic optimization, dynamic programming, multiple objectives and robustness, and today.
+**Quiz 6**: Monday, Dec 7. Covers stochastic optimization, dynamic programming, and this week.
 
 **Project**: presentations Friday, Dec 11, 10am; report and evaluations due Dec 20.
 

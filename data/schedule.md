@@ -58,8 +58,8 @@ change named · **New** — nothing exists, build from scratch.
 | 13 | Wed Nov 18 | Sequential Decisions and Dynamic Programming | `lecture13-2-dynamic-programming` (new) | **Drafted Oct 6** — reservoir anchor; Lab 4 builds on it | HW9 |
 | 14 | Mon Nov 23 | **Lab: Scenario Trees and Sequential Decisions** | `labs/lab04` (`Fall26`, cloned) | **Drafted Oct 8; trimmed Nov 21** — four-month reservoir with wet/dry months: transition function, tree sketch and backward induction, with an optional Problem 3 on the standard operating policy, outlooks and carryover value (JuMP tree cut); key and notes in `hw-solutions/lab04` | Lab 4 |
 | 14 | Wed Nov 25 | *No class — Thanksgiving* | | | |
-| 15 | Mon Nov 30 | Sensitivity, Robustness, and Multiple Objectives | `lecture15-1-multiple-objectives-robustness` (new, from the MOO half of `lecture13-2` + `lecture14-1-sensitivity-analysis`) | **Drafted Oct 6** | |
-| 15 | Wed Dec 2 | Limits of Optimization and Course Synthesis | `lecture15-2-limits-of-optimization` (new, from the limits half of `lecture13-2` + `lecture15-2-simulation-optimization` + the wrap-up's synthesis) | **Drafted Oct 6** — absorbs the wrap-up (decided Oct 6) | |
+| 15 | Mon Nov 30 | Sensitivity Analysis and Simulation-Optimization | `lecture15-1-multiple-objectives-robustness` (filename kept) | **Rebuilt Nov 29** — Ackoff's limits of optimization as the week's motivation; the shallow lake in 3-2's notation (r = 30, so it has a tipping threshold); local and global sensitivity, factor mapping, Morris (coded directly, R(k + 1) runs), Sobol' first- and total-order indices; simulation-optimization with a known-answer check and overfitting on fresh inflow sequences | |
+| 15 | Wed Dec 2 | Multiple Objectives, Robustness, and Course Synthesis | `lecture15-2-limits-of-optimization` (filename kept) | **Rebuilt Nov 29** — dominance and the lake's release–reliability front; deep uncertainty; robustness over Monday's 500 parameter sets; the plume LP re-solved under classes F, D and B; synthesis tables split across slides; Ackoff's interactive planning as the close | |
 | 16 | Mon Dec 7 | **Quiz 6 and Project Session** — *TA* | `activity-project-session` (new) | **Drafted Oct 6** — logistics, "your project through the course's checks", supervised work time; TA notes | **Quiz 6** |
 
 **Totals from Sep 16**: 24 rows — 2 no-class days and **22 sessions**, of which 6 are ready, 3 reuse
@@ -149,7 +149,7 @@ Reusable questions live in `exams/midterm1` and `exams/midterm2`, across branche
   than its price), a fishery DP step, dominance among five wastewater nitrogen plans, and a
   known-answer check for a search. *Trimmed Oct 9:* the tree sketch (old 1(a)) and the
   sensitivity-range question (old 3(c)) were cut, with the VSS part and the dominance part now 2
-  points each. 8 asks, an estimated 21–24 minutes including reading (about 26–29 before the cuts).
+  points each. 8 asks, an estimated 21–24 minutes including reading (about 26–29 before the cuts). *(Nov 29, at the instructor's request: 2(b), the assumption behind harvesting everything in season 3, had two defensible answers and is replaced by the Bellman equation for V₂(s), now 2(a); the V₂(3) computation is 2(b). Problem 4's known-answer check and overfitting parts are replaced by a Sobol' table: which factor could be fixed, and when a local analysis would rank the factors differently. Simulation-optimization is no longer assessed.)*
 - ⚠️ **Do not reuse the full YUK formulate-a-model question** — at 16–25 points it consumed ~35 minutes
   of a 75-minute exam. "Decision variables with units and bounds" alone is a clean ~10-minute item.
 
@@ -355,7 +355,9 @@ notebook (it had been inside a text cell).
   Oct 28 keeps its multi-period and renewables material and Nov 11 becomes unit commitment instead.
   (Superseded Oct 6: unit commitment is dropped and Nov 11 is the TA siting lab; see open item 6.)
 - Nov 30 three-way merge (sensitivity + robustness + MOO) is the most over-subscribed session: keep
-  the conceptual thread, push formal Morris/Sobol' to a reading.
+  the conceptual thread, push formal Morris/Sobol' to a reading. *(Superseded Nov 29, at the instructor's
+  request: Nov 30 is sensitivity analysis, with Morris and Sobol' in full, and simulation-optimization;
+  multiple objectives, deep uncertainty and robustness move to Dec 2.)*
 - ~~Compress `lecture07-1-prescriptive-modeling` + `lecture08-2-optimization` into Oct 14~~ — done Oct 5.
   Decisions (Oct 5): the anchor is a two-stack, three-receptor **plume emissions LP** (transmission
   factors from the 07-1 plume; removals R₁, R₂; costs 20/30 \$1000/yr per g/s), replacing FA25's

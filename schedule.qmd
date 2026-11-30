@@ -35,13 +35,13 @@ Note that this schedule will be updated as necessary the semester progresses, wi
 | 11 |   Nov 2    | Capacity Expansion |  [{{< fa sharp presentation-screen >}}](slides/lecture11-1-capacity-expansion.qmd) | | | | | |
 |   |   Nov 4    | Discrete Variables and Mixed Integer Programming |  [{{< fa sharp presentation-screen >}}](slides/lecture11-2-mixed-integer.qmd) | | [{{< fa sharp file-pen >}}](hw/hw07/hw07.qmd) | | Quiz 4 | |
 | 12 |   Nov 9    | Solid Waste and Network Models |  [{{< fa sharp presentation-screen >}}](slides/lecture12-1-waste-management.qmd) | | | | | |
-|   |   Nov 11   | Mixed Integer Programming and Facility Siting Lab | | Lab 3 | HW8 | | | |
+|   |   Nov 11   | Mixed Integer Programming and Facility Siting Lab | | [{{< fa laptop >}}](labs/lab03/lab03.qmd) | [{{< fa sharp file-pen >}}](hw/hw08/hw08.qmd) | | | |
 | 13 |   Nov 16   | Stochastic Optimization and Scenario Trees | [{{< fa sharp presentation-screen >}}](slides/lecture13-1-stochastic-optimization.qmd) | | | | Quiz 5 | |
-|   |   Nov 18   | Sequential Decisions and Dynamic Programming | [{{< fa sharp presentation-screen >}}](slides/lecture13-2-dynamic-programming.qmd) | | HW9 | | | |
-| 14 |   Nov 23   | Scenario Trees and Sequential Decisions Lab | | Lab 4 | | | | |
+|   |   Nov 18   | Sequential Decisions and Dynamic Programming | [{{< fa sharp presentation-screen >}}](slides/lecture13-2-dynamic-programming.qmd) | | [{{< fa sharp file-pen >}}](hw/hw09/hw09.qmd) | | | |
+| 14 |   Nov 23   | Scenario Trees and Sequential Decisions Lab | | [{{< fa laptop >}}](labs/lab04/lab04.qmd) | | | | |
 |   |   Nov 25   | **No Class: Thanksgiving Break** | | | | | | |
-| 15 |   Nov 30   | Multiple Objectives, Robustness, and Sensitivity | | | | | | @Reed2022-uc; @Saltelli2019-sa |
-|   |   Dec 2    | Limits of Optimization and Course Synthesis | | | | | | @Ackoff1979-ux |
+| 15 |   Nov 30   | Sensitivity Analysis and Simulation-Optimization | [{{< fa sharp presentation-screen >}}](slides/lecture15-1-multiple-objectives-robustness.qmd) | | | | | @Reed2022-uc; @Saltelli2019-sa |
+|   |   Dec 2    | Multiple Objectives, Robustness, and Course Synthesis | [{{< fa sharp presentation-screen >}}](slides/lecture15-2-limits-of-optimization.qmd) | | | | | @Ackoff1979-ux |
 | 16 |   Dec 7    | Quiz 6 and Project Session | | | | | Quiz 6 | |
 |   |   Dec 11   | **Project Presentations** (Friday, 10am) | | | | | | |
 |   |   Dec 20   | **Project Report and Team Evaluations Due** | | | | | | |

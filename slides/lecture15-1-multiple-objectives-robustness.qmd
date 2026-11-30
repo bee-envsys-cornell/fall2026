@@ -1,5 +1,5 @@
 ---
-title: "Multiple Objectives, Robustness, and Sensitivity"
+title: "Sensitivity Analysis and Simulation-Optimization"
 subtitle: "Lecture 21"
 author: "Vivek Srikrishnan"
 course: "BEE 4750"
@@ -55,11 +55,12 @@ using Random
 using Distributions
 using Roots
 using Statistics
-using DataFrames
-using XLSX
 using JuMP
 using HiGHS
 using Printf
+using GlobalSensitivity
+using QuasiMonteCarlo
+using Metaheuristics
 
 plot_font = "Palatino Roman"
 default(
@@ -93,156 +94,125 @@ three(x) = @sprintf("%.3f", x)
 
 # Review of Last Class
 
-## Decisions With Known Probabilities
+## Sequential Decision-Making
 
-With scenario trees and dynamic programming, we made decisions under uncertainty when we could **list the outcomes and their probabilities**.
+**Scenario trees**: Useful way to structure sequential or conditional outcomes with discrete probabilities.
 
-**Raises the question**: what if the **objectives compete**, and nobody agrees on the **probabilities**?
+**Dynamic programming**: Make sequential decisions (deterministic or stochastic) by maximizing total (expected) utility through backwards induction and the Bellman equation.
 
-## Questions?
+# Limits of Optimization
 
-{{< include _poll-prompt.qmd >}}
+## How Do We Evaluate A Calculated Optimum?
 
-# Multiple Objectives
+@Ackoff1979-ix: consider a team's large LP for a public agency.
 
-## Multiple Objectives and Environmental Systems
-
-Often several objectives at once: cost, environmental quality, reliability.
-
-**Power systems**: generation cost, CO~2~ emissions, resource adequacy, reliability, other environmental impacts.
-
-**Reservoir operations**: municipal demand, irrigation, recreation, hydropower, flood management, streamflow for ecosystems.
+- "Optimal" strategy was compared to the managers' decisions **evaluated by the same model.**
+- Political impacts were left out as being "neither quantifiable nor predictable."
 
 ::: {.notes}
-Most environmental systems are managed for several things at once, usually some version of cost, environmental quality, and reliability. Some pull against each other: cheap generation against emissions, storing water for irrigation against keeping space free for floods.
+The team had estimated an annual saving by feeding the managers' actual decisions into its own model and comparing their cost with the model's optimum. The team never analyzed the managers' adjustments, and told Ackoff that political changes are "neither quantifiable nor predictable".
 :::
 
-## What Does It Mean to "Optimize" Two Objectives?
+## Why Not Use the Same Model?
 
-One answer: **weight** them into a single objective, $\sum_i w_i Z_i$ with $\sum_i w_i = 1$, or turn all but one into constraints.
+::: {.quote}
+> ...the model itself should never be used to determine the relevant comparative performance measures. The only thing demonstrated by so doing is that the minimum or maximum of a function is lower or higher than a non-minimum or non-maximum.
 
-::: {.fragment .fade-in}
-Both need *a priori* judgments: the weights, or the acceptable limits.
-
-***What if we leave the objectives unaggregated?***
+::: {.cite}
+--- @Ackoff1979-ix
+:::
 :::
 
-::: {.notes}
-Weighting is straightforward once you have the weights, but it needs the objectives normalized, and the weights are hard to interpret ("what does 0.3 on reliability mean?"). Constraints need an acceptable limit chosen before you know what it costs. The alternative is to keep the objectives separate and look at the tradeoffs directly.
+## Models Are Never Perfect
+
+::: {.quote}
+> The **optimal solution of a model is not an optimal solution of a problem unless the model is a perfect representation of the problem**, which it never is.
+
+> The structure and the parameters of problematic situations continuously change, particularly in turbulent environments.
+
+::: {.cite}
+--- @Ackoff1979-ix
 :::
-
-## Dominance
-
-Plan $\mathbf{y}$ **dominates** plan $\mathbf{x}$ if $\mathbf{y}$ is **at least as good on every objective** and **strictly better on at least one**.
-
-A plan is **non-dominated** if no other plan dominates it.
-
-The non-dominated plans form the **Pareto front**. Each is a different tradeoff between the objectives.
-
-::: {.notes}
-"At least as good" depends on direction: lower cost is better, more phosphorus removed is better. A plan that ties another on every objective but one, and is worse on that one, is dominated. Nothing on the front is better than anything else on the front without a judgment about how much of one objective is worth how much of another.
-:::
-
-## Which Plans Are Non-Dominated?
-
-| Plan | Cost (\$M/yr) ↓ | P removed (kg/yr) ↑ | Overflows (/yr) ↓ |
-|:--:|--:|--:|--:|
-| A | 2.0 | 30 | 6 |
-| B | 2.5 | 40 | 4 |
-| C | 2.6 | 35 | 5 |
-| D | 1.8 | 25 | 6 |
-| E | 3.0 | 40 | 4 |
-
-::: {.fragment .fade-in}
-```{julia}
-#| echo: false
-#| output: asis
-
-# Stormwater plans: minimize cost, maximize phosphorus removed, minimize overflows
-plan_names = ["A", "B", "C", "D", "E"]
-plan_cost = [2, 2.5, 2.6, 1.8, 3]
-plan_phosphorus = [30, 40, 35, 25, 40]
-plan_overflow = [6, 4, 5, 6, 4]
-n_plans = length(plan_names)
-
-# Plan j dominates plan k: at least as good on every objective, strictly better on one
-function dominates(j, k)
-    no_worse = plan_cost[j] <= plan_cost[k] && plan_phosphorus[j] >= plan_phosphorus[k] &&
-        plan_overflow[j] <= plan_overflow[k]
-    better = plan_cost[j] < plan_cost[k] || plan_phosphorus[j] > plan_phosphorus[k] ||
-        plan_overflow[j] < plan_overflow[k]
-    return no_worse && better
-end
-
-# A plan is non-dominated unless some other plan dominates it
-non_dominated = trues(n_plans)
-for k in 1:n_plans
-    for j in 1:n_plans
-        if j != k && dominates(j, k)
-            non_dominated[k] = false
-        end
-    end
-end
-non_dominated_names = join(plan_names[non_dominated], ", ")
-println("Plans **", non_dominated_names, "** are non-dominated; B dominates C and E.")
-```
 :::
 
 ::: {.notes}
-Board item. Arrows in the header: lower is better for cost and overflows, higher is better for phosphorus removed. Working: compare each plan against the others. C against B: B is cheaper (2.5 vs 2.6), removes more (40 vs 35) and overflows less (4 vs 5), so B dominates C. E against B: same phosphorus, same overflows, but E costs more, so B dominates E. This is the case a "strictly better on every objective" definition gets wrong: it would keep E. A, B and D survive: D is cheapest, B removes the most and has the fewest overflows, and A is between them. None of A, B, D is better than the others without saying how much a dollar is worth in phosphorus.
+The second line is Ackoff's reason that optimal solutions are short-lived. He also wrote that "it helps us little, and may harm us much, to prepare perfectly for an imperfectly-predicted future".
 :::
 
-## The Shallow Lake Model
+## How Can We Address Model Limitations Transparently?
 
-$$X_{t+1} = X_t + a_t + y_t + \frac{X_t^q}{1 + X_t^q} - bX_t$$
+| Component | Approach |
+|:--|:--|
+| Parameter values | Sensitivity analysis |
+| Structure/form | **Possibly**: Simulation-optimization |
+| The objective | Multiple objectives |
+| Probabilities | Deep uncertainty, robustness |
 
-- $a_t$: point-source release (**the decision**); recycling exponent $q = 2.5$, loss rate $b = 0.4$.
-- $y_t \sim \text{LogNormal}(\log 0.03,\ 0.5)$: inflow (**uncertain**).
+# The Shallow Lake Revisited
 
-**Reliability**: share of 1,000 100-year inflow sequences in which the lake never crosses the tipping threshold $X_\text{crit}$.
-
-::: {.notes}
-In the shallow lake, recycling from the sediment feeds back on itself, so above a threshold the lake tips into a eutrophic state and does not come back easily. The town wants to release as much phosphorus as possible (a proxy for economic activity) while keeping the lake clear. The plans here are simple: release one amount for years 1 to 50 and another for years 51 to 100, each from 0 to 0.05 in steps of 0.0025, which gives 441 plans.
-:::
-
-## Release Against Reliability
+## Recall: The Shallow Lake Model
 
 ```{julia}
-#| label: fig-lake-front
-#| fig-cap: "Mean release and reliability for 441 two-period release plans; the non-dominated plans form the front."
 #| echo: true
 #| code-fold: true
+#| output: false
 
-q_base = 2.5
-b_base = 0.4
+s_base = 0.6     # loss rate: outflow and burial [1/yr]
+r_base = 30      # maximum sediment recycling [μg/(L⋅yr)]
+m_base = 30      # P at half the maximum recycling [μg/L]
+q_base = 8       # steepness of the recycling curve
 n_years = 100
-lake_flux(x, q, b) = x^q / (1 + x^q) - b * x
 
-# Tipping threshold: the unstable equilibrium of the lake with no releases.
-# Find the first grid interval where the flux turns from negative to non-negative,
-# then solve for the root inside it.
-function threshold(q, b)
-    grid = range(0.01, 3; length=3000)
-    flux = lake_flux.(grid, q, b)
-    for k in 1:length(grid) - 1
-        if flux[k] < 0 && flux[k+1] >= 0
-            return find_zero(x -> lake_flux(x, q, b), (grid[k], grid[k+1]))
-        end
-    end
-    return NaN
-end
+# Sediment recycling: the amplifying loop
+recycling(P, r, m, q) = r * P^q / (m^q + P^q)
+
+# Tipping threshold: the unstable equilibrium with no loading, where recycling
+# exactly balances the loss. It lies between 20 and 40 μg/L for every
+# parameter set in this lecture.
+threshold(s, r, m, q) = find_zero(P -> recycling(P, r, m, q) - s * P, (20, 40))
+P_crit_base = threshold(s_base, r_base, m_base, q_base)
+# The eutrophic equilibrium with no loading, above the threshold
+eutrophic = find_zero(P -> recycling(P, r_base, m_base, q_base) - s_base * P,
+    (40, 60))
+```
+
+$$P_{t+1} = P_t + a_t + y_t - sP_t + r\,\frac{P_t^q}{m^q + P_t^q}$$
+
+- $P_t$: phosphorus in the lake in year $t$ (μg/L), starting at 0.
+- $a_t$: point-source release (**the decision**), μg/L per year.
+- $y_t \sim \text{LogNormal}(\log 3,\ 0.5)$: non-point inflow (**uncertain**), μg/L per year.
+
+## Parameters and the Tipping Threshold
+
+- Loss rate (outflow and burial): $s = 0.6$ per year.
+- Sediment recycling: at most $r = 30$ μg/L per year, half of that at $m = 30$ μg/L, with steepness $q = 8$.
+- Inflow: median 3 μg/L per year; $\sigma = 0.5$, the standard deviation of $\log y_t$.
+
+**Tipping threshold** $P_\text{crit} =$ `{julia} round(P_crit_base; digits=1)` μg/L: once above it, the lake does not recover even if all loading stops.
+
+::: {.notes}
+With r = 30 we assume a lake whose sediment pool has filled after decades of loading. With r = 20 the lake recovers whenever loading stops; with r = 30 it has a tipping threshold. P_crit is the unstable equilibrium with no loading, where recycling exactly balances the loss; between it and the eutrophic equilibrium (`{julia} Int(round(eutrophic))` μg/L) recycling exceeds the loss. The town wants to release as much phosphorus as possible (a proxy for economic activity) while keeping the lake clear.
+:::
+
+## Reliability of a Release Plan
+
+```{julia}
+#| echo: true
+#| code-fold: true
+#| output: false
 
 # Share of inflow sequences in which the lake never crosses the threshold
-function reliability(release, inflow, q, b, x_crit)
-    n_sequences = size(inflow, 2)
+function reliability(release, inflow, s, r, m, q, P_crit)
+    n_years, n_sequences = size(inflow)
     n_clear = 0
     for j in 1:n_sequences
-        x = 0
+        P = 0
         crossed = false
         for t in 1:n_years
-            x = x + release[t] + inflow[t, j] + x^q / (1 + x^q) - b * x
-            if x > x_crit
+            P = P + release[t] + inflow[t, j] - s * P + recycling(P, r, m, q)
+            if P > P_crit
                 crossed = true
+                break
             end
         end
         if !crossed
@@ -252,284 +222,21 @@ function reliability(release, inflow, q, b, x_crit)
     return n_clear / n_sequences
 end
 
-x_crit_base = threshold(q_base, b_base)
 Random.seed!(1)
-inflows = rand(LogNormal(log(0.03), 0.5), n_years, 1000)
-
-# Two-period plans: one release level for years 1-50, another for years 51-100
-release_levels = 0:0.0025:0.05
-n_levels = length(release_levels)
-n_lake_plans = n_levels * n_levels
-early_release = zeros(n_lake_plans)
-late_release = zeros(n_lake_plans)
-for i in 1:n_levels
-    for j in 1:n_levels
-        k = (i - 1) * n_levels + j    # plan number
-        early_release[k] = release_levels[i]
-        late_release[k] = release_levels[j]
-    end
-end
-
-# Release in each year: the early level up to year 50, the late level after
-function release_schedule(early, late)
-    release = zeros(n_years)
-    for t in 1:n_years
-        if t <= 50
-            release[t] = early
-        else
-            release[t] = late
-        end
-    end
-    return release
-end
-
-mean_release = zeros(n_lake_plans)
-plan_reliability = zeros(n_lake_plans)
-for k in 1:n_lake_plans
-    mean_release[k] = (early_release[k] + late_release[k]) / 2
-    release = release_schedule(early_release[k], late_release[k])
-    plan_reliability[k] = reliability(release, inflows, q_base, b_base, x_crit_base)
-end
-
-# Non-dominated: no other plan releases at least as much, is at least as reliable,
-# and is better on one of the two
-on_front = trues(n_lake_plans)
-for k in 1:n_lake_plans
-    for j in 1:n_lake_plans
-        no_worse = mean_release[j] >= mean_release[k] &&
-            plan_reliability[j] >= plan_reliability[k]
-        better = mean_release[j] > mean_release[k] ||
-            plan_reliability[j] > plan_reliability[k]
-        if no_worse && better
-            on_front[k] = false
-        end
-    end
-end
-# The front's plans in order of release, to draw the front as a line
-front_plans = findall(on_front)
-front_order = front_plans[sortperm(mean_release[front_plans])]
-
-# The most release among plans with reliability of at least 0.9
-meets_target = findall(plan_reliability .>= 0.9)
-best_plan = meets_target[argmax(mean_release[meets_target])]
-same_mean = findall(abs.(mean_release .- mean_release[best_plan]) .< 1e-9)
-
-p_front = scatter(mean_release, plan_reliability, color=:gray70, markersize=4,
-    markerstrokewidth=0, label="release plans", xlabel="Mean P release",
-    ylabel="Reliability", legend=:bottomleft)
-plot!(p_front, mean_release[front_order], plan_reliability[front_order],
-    color=cb_vermillion, linewidth=3, marker=:circle, markersize=6, label="non-dominated")
-hline!(p_front, [0.9], color=:black, linestyle=:dot, linewidth=2, label="reliability 0.9")
-scatter!(p_front, [mean_release[best_plan]], [plan_reliability[best_plan]], color=cb_blue,
-    markersize=11, markershape=:star5, label="most release at 0.9")
-plot!(p_front, size=(1100, 300), xlims=(0, 0.051), ylims=(-0.03, 1.05),
-    left_margin=12mm, right_margin=8mm, bottom_margin=12mm, top_margin=5mm)
+inflows = rand(LogNormal(log(3), 0.5), n_years, 1000)
+plan_release = 5    # μg/L per year, every year
+base_reliability = reliability(fill(plan_release, n_years), inflows, s_base,
+    r_base, m_base, q_base, P_crit_base)
 ```
 
-`{julia} count(on_front)` of `{julia} n_lake_plans` plans are non-dominated. At the star's release (`{julia} round(mean_release[best_plan]; digits=4)`), timing alone moves reliability from `{julia} two(minimum(plan_reliability[same_mean]))` to `{julia} two(maximum(plan_reliability[same_mean]))`.
+**Reliability**: share of 1,000 inflow sequences, each 100 years long, in which the lake never crosses the threshold:
+
+$$\text{reliability} = \frac{1}{1000} \sum_{j=1}^{1000} \mathbb{1}\Big[\max_{t} P_{t,j} \leq P_\text{crit}\Big]$$
+
+**The plan**: release `{julia} plan_release` μg/L per year, every year. Reliability `{julia} two(base_reliability)` (target 0.9).
 
 ::: {.notes}
-Each gray column is a set of plans with the same mean release but different timing; the front is the upper envelope. Reading it left to right: reliability is near 1 at low releases, then falls steeply to near zero. The starred plan is the most release you can get while keeping reliability at 0.9. At the star's release, the most reliable plan releases `{julia} early_release[same_mean[argmax(plan_reliability[same_mean])]]` in years 1–50 and `{julia} late_release[same_mean[argmax(plan_reliability[same_mean])]]` in years 51–100, and the least reliable releases `{julia} early_release[same_mean[argmin(plan_reliability[same_mean])]]` and then `{julia} late_release[same_mean[argmin(plan_reliability[same_mean])]]`. At the same mean release, plans that split the release unevenly between the two periods are less reliable, whichever period gets more.
-:::
-
-## Choosing From the Front
-
-Two positions on **when** the value judgment is made:
-
-- ***A priori***: agree on weights or limits first, then optimize. Fast and repeatable, but the weights are chosen before anyone has seen what they cost.
-- ***A posteriori***: find the front first, then decide which tradeoff is tolerable. The cost of each choice is visible, but the front can be expensive to find, and hard to read beyond three objectives.
-
-***Is the starred plan the optimum?***
-
-::: {.notes}
-It is the optimum only for someone who has already decided that 0.9 reliability is the right target. A town that values the lake more would pick a plan to the left; one that values release more would accept less reliability.
-:::
-
-# Deep Uncertainty
-
-## What Will CO~2~ Emissions Be in 2100?
-
-```{julia}
-#| label: fig-co2
-#| fig-cap: "Global CO₂ emissions from fossil fuels and land use (Global Carbon Budget 2025)."
-#| echo: true
-#| code-fold: true
-
-budget_file = joinpath("data", "climate", "Global_Carbon_Budget_2025_v0.6-2.xlsx")
-budget_sheet = XLSX.readtable(budget_file, "Global Carbon Budget", first_row=22)
-carbon_budget = DataFrame(budget_sheet)
-# Columns 2 and 3: fossil-fuel and land-use emissions, in Gt carbon per year
-fossil_emissions = carbon_budget[:, 2]
-land_use_emissions = carbon_budget[:, 3]
-co2_emissions = (fossil_emissions .+ land_use_emissions) .* 3.67    # Gt carbon to Gt CO₂
-p_co2 = plot(carbon_budget.Year, co2_emissions, color=:black,
-    xlabel="Year", ylabel="CO₂ emissions (Gt CO₂/yr)")
-plot!(p_co2, size=(1100, 360), left_margin=12mm, right_margin=8mm, bottom_margin=12mm,
-    top_margin=5mm)
-```
-
-Answer in the poll.
-
-## Why Can't We Agree?
-
-Future emissions depend on things that are hard to forecast: **economic output**, **technological change**, and **policy**.
-
-When there is no consensus probability for an uncertainty, it is a **deep uncertainty**.
-
-::: {.fragment .fade-in}
-Stochastic programming assumes the scenarios come **with** probabilities. Here, the probabilities are what we cannot agree on.
-:::
-
-::: {.notes}
-The poll answers were not careless; they come from different, defensible beliefs about the economy and policy. Deep uncertainty is not the same as "very uncertain": it means experts disagree about the distribution itself. For the lake, the recycling exponent and loss rate have been estimated for some lakes but not for this one, and the inflow distribution depends on land use decades from now.
-:::
-
-## Shallow and Deep Uncertainty
-
-::: {.quote}
-> It ain't what you don't know that gets you into trouble. It's what you know for sure that just ain't so.
-
-::: {.cite}
--- Often attributed to Mark Twain (apocryphal)
-:::
-:::
-
-Rumsfeld's (2002) categories, translated: **known knowns** are certain; **known unknowns** with agreed probabilities are "shallow" uncertainty; known unknowns without agreed probabilities, and **unknown unknowns**, are "deep" uncertainty.
-
-::: {.notes}
-The categories come from Donald Rumsfeld's 2002 remark about known knowns, known unknowns and unknown unknowns. Optimization assumes the first two: the model, the parameters and the probabilities are treated as known. The question for the rest of today is how to check what happens when they are not.
-:::
-
-# Robustness
-
-## Testing Plans Across States of the World
-
-A plan is **robust** if it performs acceptably across many plausible states of the world, not only the one it was optimized for.
-
-:::: {.columns}
-::: {.column width=45%}
-Draw 500 **states of the world**: lake parameters from these ranges.
-
-**Robustness**: share of the 500 with reliability ≥ 0.9.
-:::
-::: {.column width=55%}
-| Factor | Range |
-|:--|:--|
-| Recycling exponent $q$ | 2–3 |
-| Loss rate $b$ | 0.35–0.45 |
-| Median inflow | 0.02–0.04 |
-| Inflow variability $\sigma$ | 0.25–0.75 |
-:::
-::::
-
-::: {.notes}
-This is a satisficing measure: a plan "works" in a state of the world if it meets the reliability target there, and robustness counts the states of the world in which it works. The other common position is regret: how much worse a plan does in each state of the world than the best plan for that state would have done. Satisficing is easier to explain and needs only a target; regret needs the best plan for every state of the world, which is more computation, but it does not need a target. The ranges are judgments too.
-:::
-
-## How Robust Are Plans on the Front?
-
-```{julia}
-#| label: fig-robustness
-#| fig-cap: "Robustness of four release plans across 500 states of the world."
-#| echo: true
-#| code-fold: true
-
-# Four plans: release in years 1-50 and in years 51-100
-robust_labels = ["aggressive", "middle", "cautious", "zero release"]
-robust_early = [0.035, 0.03, 0.025, 0]
-robust_late = [0.0325, 0.03, 0.0275, 0]
-n_robust = length(robust_labels)
-
-# Each factor is drawn uniformly from its range
-q_range = Uniform(2, 3)
-b_range = Uniform(0.35, 0.45)
-median_range = Uniform(0.02, 0.04)
-variability_range = Uniform(0.25, 0.75)
-
-# Draw the futures, one row per future. The seed is fixed, so every call
-# starts from the same random numbers.
-function draw_futures(n_futures, q_range, b_range, median_range, variability_range)
-    Random.seed!(1)
-    futures = DataFrame(q=zeros(n_futures), b=zeros(n_futures),
-        median_inflow=zeros(n_futures), variability=zeros(n_futures))
-    for i in 1:n_futures
-        futures.q[i] = rand(q_range)
-        futures.b[i] = rand(b_range)
-        futures.median_inflow[i] = rand(median_range)
-        futures.variability[i] = rand(variability_range)
-    end
-    return futures
-end
-
-# Reuse one set of standard normal draws for every future and plan,
-# so differences between plans are not sampling noise
-Random.seed!(11)
-standard_draws = randn(n_years, 1000)
-
-# Reliability of each plan (columns) in each future (rows)
-function future_reliability(futures, early, late)
-    reliabilities = zeros(nrow(futures), length(early))
-    for i in 1:nrow(futures)
-        q = futures.q[i]
-        b = futures.b[i]
-        median_inflow = futures.median_inflow[i]
-        variability = futures.variability[i]
-        inflow = exp.(log(median_inflow) .+ variability .* standard_draws)
-        x_crit = threshold(q, b)
-        for k in 1:length(early)
-            if isnan(x_crit)
-                reliabilities[i, k] = 0
-            else
-                release = release_schedule(early[k], late[k])
-                reliabilities[i, k] = reliability(release, inflow, q, b, x_crit)
-            end
-        end
-    end
-    return reliabilities
-end
-
-futures = draw_futures(500, q_range, b_range, median_range, variability_range)
-reliability_by_future = future_reliability(futures, robust_early, robust_late)
-
-# Robustness: the share of futures in which each plan meets the 0.9 target
-robustness = zeros(n_robust)
-for k in 1:n_robust
-    robustness[k] = mean(reliability_by_future[:, k] .>= 0.9)
-end
-robust_release = (robust_early .+ robust_late) ./ 2
-
-robust_colors = [cb_vermillion, cb_orange, cb_blue, :black]
-p_robust = scatter(robust_release, robustness, color=robust_colors, markersize=10,
-    xlabel="Mean P release", ylabel="Robustness", xlims=(-0.002, 0.04), ylims=(0.3, 1))
-# Label placement: right of the zero-release point, above or below the others
-# so labels don't collide
-label_shift_x = [0, 0, 0, 0.0008]
-label_shift_y = [-0.06, -0.06, 0.06, 0]
-label_align = [:center, :center, :center, :left]
-for k in 1:n_robust
-    label_x = robust_release[k] + label_shift_x[k]
-    label_y = robustness[k] + label_shift_y[k]
-    label_text = text(robust_labels[k], 16, label_align[k], plot_font)
-    annotate!(p_robust, label_x, label_y, label_text)
-end
-plot!(p_robust, size=(1100, 350), left_margin=12mm, right_margin=8mm, bottom_margin=12mm,
-    top_margin=5mm)
-```
-
-The aggressive plan has a robustness of only `{julia} two(robustness[1])`.
-
-::: {.notes}
-The aggressive plan is the non-dominated plan at the star's mean release. The cautious plan gives up about `{julia} Int(round(100 * (1 - robust_release[3] / robust_release[1])))` percent of the release for about `{julia} Int(round(100 * (robustness[3] - robustness[1])))` percentage points of robustness; the zero-release plan is the most robust of all but releases nothing. So robustness is another objective, with its own tradeoff against release. Even releasing nothing misses the target in some states of the world: there the non-point inflows alone tip the lake too often. One technical note: every state of the world and plan uses the same underlying random inflow draws, scaled to that state's median and variability, so the differences between plans are not sampling noise.
-:::
-
-## Robustness Is Another Objective
-
-- The plan with the most release at reliability 0.9 for the baseline lake is the **least robust** of the four.
-- Each step toward caution **costs release** and **buys robustness**, so choosing among them is another tradeoff and another value judgment.
-- Robustness is the share of sampled states of the world in which a plan meets the target, not a probability that it will.
-
-::: {.notes}
-Optimizing for one set of assumptions tends to push a plan against that set's limits, where it can fail if the assumptions are wrong. The robustness number also depends on the states of the world we chose to test.
+$\mathbb{1}[\cdot]$ is 1 if the condition holds and 0 otherwise, and $P_{t,j}$ is the phosphorus in year $t$ of inflow sequence $j$. The plan just meets the target with these parameter values.
 :::
 
 # Sensitivity Analysis
@@ -544,17 +251,19 @@ Optimizing for one set of assumptions tends to push a plan against that set's li
 :::
 :::
 
+The uncertain inputs are called **factors**.
+
 ::: {.notes}
-Sensitivity analysis is the general version of a question we have asked all term: which assumptions matter for the answer?
+Sensitivity analysis is the general version of a question we have asked all term: which assumptions matter for the answer? Factors include parameters, inputs like the inflow distribution, even structural choices.
 :::
 
 ## Why Perform Sensitivity Analysis?
 
 :::: {.columns}
 ::: {.column width=40%}
-- **Prioritization**: which factors drive the output?
+- **Prioritization**: which factors most influence the output?
 - **Fixing**: which can be fixed at a nominal value?
-- **Mapping**: which values lead to failure?
+- **Mapping**: which values lead to outcomes of interest?
 :::
 ::: {.column width=60%}
 ![](https://uc-ebook.org/docs/html/_images/figure3_2_factor_mapping.png){height=440px}
@@ -566,148 +275,681 @@ Source: @Reed2022-uc
 ::::
 
 ::: {.notes}
-The three modes come from @Reed2022-uc, chapter 3, which is also the reading for the formal methods. Prioritization asks which inputs the output is most sensitive to, so you know where better data would help most. Fixing asks which inputs barely matter, so you can stop treating them as uncertain and save computation. Mapping asks which regions of the input space lead to an outcome you care about (here, the lake tipping).
+The three most common modes are described in @Reed2022-uc, chapter 3. Prioritization asks which factors the output is most sensitive to, so you know where better data would help most. Fixing asks which factors barely matter, so you can stop treating them as uncertain and save computation. Mapping asks which regions of the factor space lead to an outcome you care about (here, missing the reliability target).
 :::
 
-## Where Does the Aggressive Plan Fail?
+## Local and Global Sensitivity
 
 ```{julia}
-#| label: fig-factor-map
-#| fig-cap: "States of the world in which the aggressive plan meets (blue) or misses (vermillion) the reliability target, by recycling exponent and loss rate."
+#| label: fig-local-global
+#| fig-cap: "Local and global sensitivity for an output of two factors: arrows are small one-at-a-time changes from a baseline, dots are samples over the whole range."
 #| echo: true
 #| code-fold: true
 
-aggressive_ok = reliability_by_future[:, 1] .>= 0.9
-aggressive_misses = .!aggressive_ok
+# Two outputs of two factors on a 0-1 scale: one changes the same way
+# everywhere, the other curves
+grid_points = 0:0.01:1
+linear_output(x, y) = x + y
+curved_output(x, y) = (x - 0.55)^2 + (y - 0.45)^2
 
-p_map = scatter(futures.q[aggressive_ok], futures.b[aggressive_ok], color=cb_blue,
-    markersize=5, markerstrokewidth=0, label="reliability ≥ 0.9",
-    xlabel=L"Recycling exponent $q$", ylabel=L"Loss rate $b$", legend=:outertopright)
-scatter!(p_map, futures.q[aggressive_misses], futures.b[aggressive_misses],
-    color=cb_vermillion, markersize=5, markershape=:xcross, label="misses the target")
-plot!(p_map, size=(1100, 300), left_margin=12mm, right_margin=8mm, bottom_margin=12mm,
-    top_margin=5mm)
+# Output on the grid (rows: factor 2, columns: factor 1), for a heatmap
+function output_grid(output)
+    values = zeros(length(grid_points), length(grid_points))
+    for i in 1:length(grid_points)
+        for j in 1:length(grid_points)
+            values[i, j] = output(grid_points[j], grid_points[i])
+        end
+    end
+    return values
+end
+
+function output_panel(output, title_text)
+    return heatmap(grid_points, grid_points, output_grid(output),
+        color=cgrad(:RdBu, rev=true), colorbar=false, aspect_ratio=:equal,
+        xlims=(0, 1), ylims=(0, 1), ticks=false, title=title_text)
+end
+
+# A baseline and one-at-a-time steps from it in each factor
+function add_steps!(p, x, y)
+    plot!(p, [x, x + 0.18], [y, y], arrow=true, color=:black, linewidth=3)
+    plot!(p, [x, x], [y, y + 0.18], arrow=true, color=:black, linewidth=3)
+    scatter!(p, [x], [y], color=:black, markersize=8)
+end
+
+p_linear = output_panel(linear_output, "Local: linear output")
+add_steps!(p_linear, 0.25, 0.3)
+add_steps!(p_linear, 0.55, 0.5)
+p_curved = output_panel(curved_output, "Local: curved output")
+add_steps!(p_curved, 0.2, 0.65)
+add_steps!(p_curved, 0.55, 0.35)
+p_sampled = output_panel(curved_output, "Global: curved output")
+Random.seed!(3)
+scatter!(p_sampled, rand(25), rand(25), color=:black, markersize=7)
+plot(p_linear, p_curved, p_sampled, layout=(1, 3), size=(1100, 280),
+    left_margin=3mm, bottom_margin=2mm, top_margin=3mm)
 ```
 
-Failures cluster at **low** $q$, where the threshold is lower: $X_\text{crit}$ is `{julia} three(threshold(2, 0.4))` at $q = 2$ and `{julia} three(threshold(3, 0.4))` at $q = 3$.
+**Local**: small changes near a baseline.
+
+**Global**: changes over each factor's whole range.
 
 ::: {.notes}
-The vermillion crosses fill the left of the plot; at higher loss rates, some of those states of the world meet the target. The mechanism is in the model: a lower recycling exponent makes sediment recycling start at a lower concentration, so the tipping threshold is lower and the same releases cross it. In the lowest third of $q$, even zero release misses the target in some states of the world.
+On the linear output the two baselines give the same answer, because the output changes the same way everywhere; on the curved output they do not, so a local answer depends on the baseline chosen. Global methods sample the whole factor space, at the cost of many more model runs. The figure shows the usual pairings (local changes one factor at a time, global samples that move every factor), but the two choices are separate.
 :::
 
-## Which Factor Matters Most?
+## One at a Time or All at Once?
 
-```{julia}
-#| echo: false
-#| output: asis
+**One at a time**: move one factor, hold the others fixed. **All at once**: move every factor together, so interactions can show up.
 
-# Spread in a plan's success rate between the low and high thirds of one factor's range
-function success_spread(succeeded, factor)
-    low_cutoff = quantile(factor, 1 / 3)
-    high_cutoff = quantile(factor, 2 / 3)
-    low_rate = mean(succeeded[factor .<= low_cutoff])
-    high_rate = mean(succeeded[factor .>= high_cutoff])
-    return abs(high_rate - low_rate)
-end
-factor_names = ["Recycling exponent q", "Loss rate b", "Median inflow",
-    "Inflow variability σ"]
-factor_words = ["recycling exponent", "loss rate", "median inflow", "inflow variability"]
-# Each factor's value in every future, in the same order as factor_names
-function factor_values(futures)
-    return [futures.q, futures.b, futures.median_inflow, futures.variability]
-end
-spreads = [success_spread(aggressive_ok, factor) for factor in factor_values(futures)]
-
-println("| Factor | Change in success rate, low to high third |")
-println("|:--|--:|")
-for i in sortperm(spreads, rev=true)
-    println("| $(factor_names[i]) | $(two(spreads[i])) |")
-end
-```
-
-With these ranges, the `{julia} factor_words[argmax(spreads)]` has the largest effect on whether the aggressive plan meets the target.
+| | One at a time | All at once |
+|:--|:--|:--|
+| **Local** | Derivatives, shadow prices | Joint changes near the baseline |
+| **Global** | Morris | Monte Carlo sampling, Sobol' |
 
 ::: {.notes}
-This is a simple global, all-at-a-time measure: sort the 500 states of the world by one factor at a time and compare the success rate in the bottom and top thirds of its range, with all the other factors varying. Within these ranges, the success rate changes most across the range of q.
+An interaction is an effect of one factor that depends on the value of another. Moving one factor at a time from a single baseline cannot show one. Morris takes one-at-a-time steps from many starting points across the space, so its $\sigma_i$ picks up interactions and nonlinearity without separating them; Sobol' indices come from samples that move every factor and measure the share due to interactions. Local all-at-once changes (cross-derivatives, or a small design around the baseline) are less common. @Saltelli2019-sa found that 34% of the 280 highly cited papers they reviewed (2012–2017) varied one factor at a time; in ten dimensions such a design leaves over 99.75% of the input space unexplored.
 :::
 
-## The Answer Depends on the Ranges
-
-```{julia}
-#| echo: false
-#| output: asis
-
-# Same analysis with q's range narrowed to (2.25, 2.75)
-narrow_q_range = Uniform(2.25, 2.75)
-narrow_futures = draw_futures(500, narrow_q_range, b_range, median_range,
-    variability_range)
-# Only the aggressive plan
-narrow_reliability = future_reliability(narrow_futures, [robust_early[1]],
-    [robust_late[1]])
-narrow_ok = narrow_reliability[:, 1] .>= 0.9
-narrow_values = factor_values(narrow_futures)
-narrow_spreads = [success_spread(narrow_ok, factor) for factor in narrow_values]
-
-println("| Factor | q from 2 to 3 | q from 2.25 to 2.75 |")
-println("|:--|--:|--:|")
-for i in 1:4
-    println("| $(factor_names[i]) | $(two(spreads[i])) | $(two(narrow_spreads[i])) |")
-end
-```
-
-With $q$'s range narrowed to 2.25–2.75, the `{julia} factor_words[argmax(narrow_spreads)]` has the largest effect. A sensitivity ranking depends on the ranges assumed for each factor, so report those ranges with it.
-
-::: {.notes}
-Only the assumed range for q changed. A narrower range limits how much q can change the success rate, so the ranking changes.
-:::
 
 ## Shadow Prices Are Local Sensitivities
+
+A shadow price is a **local, one-at-a-time** sensitivity.
+
+- It is a derivative (Lagrange multiplier) at one point, holding everything else fixed.
+- No statements are made about simultaneous changes to multiple constraints.
+- Shadow prices are exact sensitivities where the binding constraints are the same, but do not generalize across the entire parameter space.
+
+## Ranking Constraints by Shadow Price
+
+- Sorting constraints by shadow price (in comparable units) is **factor prioritization**.
+- Leaving constraints with small shadow prices alone is a kind of **factor fixing**.
+- Because a shadow price is a local sensitivity, both hold only near the current plan.
+
+::: {.notes}
+A shadow price is per unit of its constraint's right-hand side, so a price per acre and a price per kilogram are not comparable.
+:::
+
+
+## Uncertain Lake Parameters
 
 ```{julia}
 #| echo: true
 #| code-fold: true
 #| output: false
 
-# The stormwater LP: minimum cost against the bioretention site limit
-function stormwater_cost(site_limit)
-    model = Model(HiGHS.Optimizer)
-    set_silent(model)
-    @variable(model, B >= 0)    # bioretention [acres]
-    @variable(model, P >= 0)    # permeable pavement [acres]
-    @objective(model, Min, 50B + 30P)
-    @constraint(model, 5B + 2P >= 40)
-    @constraint(model, 5B + P >= 30)
-    @constraint(model, sites, B <= site_limit)
-    @constraint(model, P <= 15)
-    optimize!(model)
-    return objective_value(model), shadow_price(sites)
+# Factor ranges: recycling steepness q, loss rate s, median inflow, σ
+factor_names = ["Recycling steepness q", "Loss rate s", "Median inflow",
+    "Inflow variability σ"]
+factor_low = [7, 0.55, 2, 0.25]
+factor_high = [9, 0.65, 4, 0.75]
+
+# One set of standard normal draws, reused for every parameter set: a
+# LogNormal(log(median), σ) draw is exp(log(median) + σ z) for a standard
+# normal draw z
+Random.seed!(11)
+standard_draws = randn(n_years, 1000)
+
+# The plan's reliability for one parameter set (q, s, median inflow, σ)
+function plan_reliability(factors)
+    q, s, median_inflow, variability = factors
+    inflow = exp.(log(median_inflow) .+ variability .* standard_draws)
+    P_crit = threshold(s, r_base, m_base, q)
+    return reliability(fill(plan_release, n_years), inflow, s, r_base,
+        m_base, q, P_crit)
 end
-base_cost, site_price = stormwater_cost(6)
-lease_saving = base_cost - first(stormwater_cost(10))
 ```
 
-A shadow price is a **local, one-at-a-time** sensitivity. In the stormwater LP (bioretention and permeable pavement), the site limit's shadow price is \$`{julia} Int(round(-site_price))`k per acre, so four more acres "should" save \$`{julia} Int(round(-4 * site_price))`k; they save \$`{julia} Int(round(lease_saving))`k.
+| Factor | Range | Baseline |
+|:--|:--|--:|
+| Recycling steepness $q$ | 7–9 | 8 |
+| Loss rate $s$ | 0.55–0.65 | 0.6 |
+| Median inflow | 2–4 μg/L per year | 3 |
+| Inflow variability $\sigma$ | 0.25–0.75 | 0.5 |
 
-Global, all-at-a-time methods (Morris, Sobol') vary everything over its whole range: see the reading.
+**Output**: the plan's reliability. $r$ and $m$ stay at their baselines.
 
 ::: {.notes}
-A shadow price is a derivative at one point, holding everything else fixed. It was exact for the first two acres and then wrong, because the binding constraints changed. Global methods sample the whole input space and can capture interactions between factors, at the cost of many more model runs. The formal methods, the method of Morris and Sobol' indices, are in the reading: @Reed2022-uc, chapter 3, and @Saltelli2019-sa on how often published sensitivity analyses get this wrong by varying one factor at a time.
+The ranges are judgments: plausible values for a lake whose parameters have not been measured. Every parameter set uses the same underlying random inflow draws, scaled to its median and σ, so differences between parameter sets come from the parameters, not from different random draws.
 :::
+
+## Where Does the Plan Fail?
+
+```{julia}
+#| label: fig-factor-map
+#| fig-cap: "500 parameter sets, by inflow variability and median inflow: the plan meets (blue) or misses (vermillion) a reliability of 0.9."
+#| echo: true
+#| code-fold: true
+
+# 500 parameter sets, each factor drawn uniformly and independently
+Random.seed!(1)
+n_sets = 500
+parameter_sets = zeros(n_sets, 4)
+for k in 1:4
+    parameter_sets[:, k] = rand(Uniform(factor_low[k], factor_high[k]), n_sets)
+end
+set_reliability = zeros(n_sets)
+for i in 1:n_sets
+    set_reliability[i] = plan_reliability(parameter_sets[i, :])
+end
+meets = set_reliability .>= 0.9
+
+# Share meeting 0.9 in the lowest and highest thirds of σ's sampled values
+sigma_values = parameter_sets[:, 4]
+low_sigma = sigma_values .<= quantile(sigma_values, 1 / 3)
+high_sigma = sigma_values .>= quantile(sigma_values, 2 / 3)
+low_sigma_share = mean(meets[low_sigma])
+high_sigma_share = mean(meets[high_sigma])
+
+p_map = scatter(sigma_values[meets], parameter_sets[meets, 3], color=cb_blue,
+    markersize=5, markerstrokewidth=0, label="reliability ≥ 0.9",
+    xlabel=L"Inflow variability $\sigma$", ylabel="Median inflow",
+    legend=:outertopright)
+scatter!(p_map, sigma_values[.!meets], parameter_sets[.!meets, 3],
+    color=cb_vermillion, markersize=5, markershape=:xcross,
+    label="misses 0.9")
+plot!(p_map, size=(1100, 300), left_margin=12mm, right_margin=8mm,
+    bottom_margin=12mm, top_margin=5mm)
+```
+
+Failures cluster at high $\sigma$ and high median inflow: `{julia} Int(round(100 * low_sigma_share))`% of sets meet 0.9 in $\sigma$'s lowest third, `{julia} Int(round(100 * high_sigma_share))`% in its highest.
+
+::: {.notes}
+This is factor mapping. More variable inflows mean more years with a very large inflow, and with recycling this steep, one or two such years can push the lake past its threshold. With the median fixed, a larger σ also raises the mean inflow, by about `{julia} Int(round(100 * (exp(0.75^2 / 2 - 0.25^2 / 2) - 1)))`% from σ = 0.25 to 0.75. A larger median inflow lowers reliability by raising every year's loading.
+:::
+
+## The Method of Morris
+
+With each factor rescaled to $[0, 1]$, the **elementary effect** of factor $i$ at point $\mathbf{x}$ is
+
+$$\text{EE}_i(\mathbf{x}) = \frac{f(\mathbf{x} + \Delta \mathbf{e}_i) - f(\mathbf{x})}{\Delta},$$
+
+where $\mathbf{e}_i$ moves only factor $i$ and $\Delta$ is a fixed step. Compute it for every factor along $R$ **trajectories**, each from a random start, moving one factor at a time.
+
+## Summarizing Elementary Effects
+
+- $\mu^*_i$: the mean of $|\text{EE}_i|$ over the trajectories, the factor's overall effect.
+- $\sigma_i$: the standard deviation of $\text{EE}_i$; large when the effect depends on where you are (nonlinearity or interactions).
+
+Cost: $R(k + 1)$ model runs for $k$ factors.
+
+::: {.notes}
+Each trajectory starts at a random point and moves one factor at a time, so Morris is one-at-a-time within a trajectory but global over the space: the trajectories spread over the whole range. It is a screening method: cheap, good at separating important factors from unimportant ones, but it does not say how much of the output's variance each factor causes. Without rescaling to [0, 1], a factor with a narrow range (like s) would have a large effect per unit.
+:::
+
+## Applying Morris to the Lake Problem
+
+```{julia}
+#| label: fig-morris
+#| fig-cap: "Method of Morris for the plan's reliability, 50 trajectories."
+#| echo: true
+#| code-fold: true
+
+# Each factor on a 0-1 scale of its range, so effects are comparable
+scaled_reliability(u) = plan_reliability(factor_low .+ u .*
+    (factor_high .- factor_low))
+
+# Method of Morris: 4 levels per factor (0, 1/3, 2/3, 1) and a step of
+# Δ = 2/3, or two levels
+function morris_effects(f, n_factors, n_trajectories)
+    effects = zeros(n_trajectories, n_factors)
+    for t in 1:n_trajectories
+        levels = rand(0:3, n_factors)    # random starting point
+        y = f(levels ./ 3)
+        for i in randperm(n_factors)     # move each factor once
+            if levels[i] <= 1
+                level_change = 2
+            else
+                level_change = -2
+            end
+            levels[i] += level_change
+            y_new = f(levels ./ 3)
+            effects[t, i] = (y_new - y) / (level_change / 3)
+            y = y_new
+        end
+    end
+    return effects
+end
+
+Random.seed!(1)
+n_trajectories = 50
+effects = morris_effects(scaled_reliability, 4, n_trajectories)
+mu_star = vec(mean(abs.(effects), dims=1))
+ee_sd = vec(std(effects, dims=1))
+
+p_morris = scatter(mu_star, ee_sd, color=:black, markersize=8,
+    xlabel=L"\mu^*", ylabel=L"\sigma_i", xlims=(0, 1.1), ylims=(0, 1.1))
+for k in 1:4
+    annotate!(p_morris, mu_star[k] + 0.02, ee_sd[k] + 0.06,
+        text(factor_names[k], 14, :left, plot_font))
+end
+plot!(p_morris, size=(1100, 330), left_margin=12mm, right_margin=8mm,
+    bottom_margin=12mm, top_margin=5mm)
+```
+
+Inflow variability and median inflow have the largest $\mu^*$; their large $\sigma_i$ means their effects vary across the space.
+
+::: {.notes}
+`{julia} n_trajectories` trajectories of 5 points each is `{julia} n_trajectories * 5` model runs. The code implements Morris directly because the `Morris` method in GlobalSensitivity.jl uses a different design: each step moves a randomly chosen factor by 1/99 of its range, so a factor can move twice in one trajectory or not at all. The effects of median inflow and σ on reliability are negative (raising either lowers reliability); μ* takes absolute values so that positive and negative effects don't cancel.
+:::
+
+## Sobol' Sensitivity Indices
+
+Split the variance of the output $Y$ by factor:
+
+- **First-order** index: the share of $\text{Var}(Y)$ explained by $X_i$ alone, $$S_i = \frac{\text{Var}\big(\mathbb{E}[Y \mid X_i]\big)}{\text{Var}(Y)}.$$
+
+## Total-Order Indices
+
+**Total-order** index of $X_i$, with $\mathbf{X}_{\sim i}$ every factor except $X_i$:
+
+$$S_{T,i} = \frac{\mathbb{E}\big[\text{Var}(Y \mid \mathbf{X}_{\sim i})\big]}{\text{Var}(Y)} \geq S_i$$
+
+- $\text{Var}(Y \mid \mathbf{X}_{\sim i})$: the variance left when only $X_i$ varies.
+- $\mathbb{E}[\cdot]$: its average over the other factors' values.
+- Dividing by $\text{Var}(Y)$ makes it a share; $S_{T,i} - S_i$ is the part from interactions.
+
+::: {.notes}
+Cost: $N(k + 2)$ model runs for $N$ base samples. The total-order index is the share of variance left when everything but $X_i$ is known. If the first-order indices sum to 1, the factors don't interact. A factor with a small total-order index can be fixed: that is the measure factor fixing needs, because a small first-order index alone can hide interactions.
+:::
+
+## Sobol' Indices for the Lake Problem
+
+```{julia}
+#| label: fig-sobol
+#| fig-cap: "First-order and total-order Sobol' indices for the plan's reliability."
+#| echo: true
+#| code-fold: true
+#| warning: false
+
+# Two matrices of quasi-random samples, which the estimator recombines
+function sobol_indices(low, high, n_samples)
+    Random.seed!(1)
+    A, B = QuasiMonteCarlo.generate_design_matrices(n_samples, low, high,
+        SobolSample(R=Shift()))
+    return gsa(plan_reliability, Sobol(order=[0, 1]), A, B)
+end
+n_samples = 4000
+sobol = sobol_indices(factor_low, factor_high, n_samples)
+
+factor_short = ["q", "s", "median inflow", "σ"]
+p_sobol = bar((1:4) .- 0.2, sobol.S1, bar_width=0.4, color=cb_blue,
+    label="first order")
+bar!(p_sobol, (1:4) .+ 0.2, sobol.ST, bar_width=0.4, color=cb_orange,
+    label="total order", xticks=(1:4, factor_short), ylabel="Sobol' index",
+    ylims=(0, 1), legend=:topleft)
+plot!(p_sobol, size=(1100, 330), left_margin=12mm, right_margin=8mm,
+    bottom_margin=12mm, top_margin=5mm)
+```
+
+First-order indices sum to `{julia} two(sum(sobol.S1))`, so interactions are small: $\sigma$'s total-order index exceeds its first-order one by `{julia} two(sobol.ST[4] - sobol.S1[4])`.
+
+::: {.notes}
+`{julia} n_samples` base samples with 4 factors is `{julia} n_samples * 6` model runs, against `{julia} n_trajectories * 5` for Morris. Sobol' indices are themselves Monte Carlo estimates: with too few base samples, a total-order index can come out above 1, which is impossible. Small interactions together with Morris's large σ_i mean that the effects vary mostly because reliability responds nonlinearly to each factor. The ranking agrees with Morris: σ (total order `{julia} two(sobol.ST[4])`), then median inflow (`{julia} two(sobol.ST[3])`); q's total-order index (`{julia} two(sobol.ST[1])`) is small enough that q could be fixed at 8.
+:::
+
+## Sensitivity Analyses Depend on Ranges
+
+```{julia}
+#| echo: false
+#| output: asis
+
+# The same analysis with σ's range narrowed to 0.45-0.55
+narrow_high = copy(factor_high)
+narrow_low = copy(factor_low)
+narrow_low[4] = 0.45
+narrow_high[4] = 0.55
+narrow_sobol = sobol_indices(narrow_low, narrow_high, n_samples)
+
+println("| Total-order index | σ: 0.25–0.75 | σ: 0.45–0.55 |")
+println("|:--|--:|--:|")
+for k in 1:4
+    println("| $(factor_names[k]) | $(two(sobol.ST[k])) | $(two(narrow_sobol.ST[k])) |")
+end
+```
+
+With $\sigma$'s range narrowed, the `{julia} lowercase(factor_names[argmax(narrow_sobol.ST)])` has the largest effect.
+
+::: {.notes}
+Only the assumed range for σ changed. A narrower range limits how much σ can change the reliability, and with σ held near 0.5, the plan's reliability depends more on the median inflow and the loss rate.
+:::
+
+## Choosing a Method
+
+| Method | Runs | Interpretation |
+|:--|--:|:--|
+| One at a time, local | $k + 1$ | A change from the baseline |
+| Morris | `{julia} n_trajectories * 5` | Average derivative of each feature (and variance) |
+| Sobol' | `{julia} n_samples * 6` | Shares of output variance and interactions |
+
+Other families include regression-based and density-based ($\delta$ moment-independent) methods.
+
+::: {.notes}
+The choice depends on the question and on how long one model run takes. Here a run is a fraction of a second; for a climate model it can be hours, which is why screening with Morris often comes first. The reading, @Reed2022-uc chapter 3, covers these methods.
+:::
+
+# Simulation-Optimization
+
+## Pros and Cons of Mathematical Programming
+
+:::: {.columns}
+::: {.column width=50%}
+**Pros**:
+
+- Can guarantee solutions (or estimates of closeness) when they exist
+- Scalable, especially LPs
+- Transparency
+:::
+::: {.column width=50%}
+**Cons**:
+
+- Often stylized to make the geometry work
+- Limited ability to treat uncertainty
+:::
+::::
+
+::: {.notes}
+LPs and MILPs need the objective and constraints written as linear functions. For an LP that gives an optimum at a corner and shadow prices; for a MILP, the relaxation bound. The cost is that the problem has to be simplified to fit.
+:::
+
+## Writing The Lake Problem As a Mathematical Program?
+
+***Why is the lake problem hard to write as a mathematical program?***
+
+::: {.fragment .fade-in}
+- The objective is easy: maximize mean release, $\frac{1}{T}\sum_t a_t$.
+- The reliability constraint has no closed form: the dynamics are nonlinear, with a threshold.
+- The inflows are **continuous and uncertain**.
+:::
+
+::: {.notes}
+Board item. Points to draw out: the lake has a reinforcing feedback and a tipping threshold, so small changes in releases can have large, delayed effects, and reliability is a nonlinear, nonconvex function of the releases. It is an expectation over a continuous inflow distribution through nonlinear dynamics; writing that down analytically is not realistic. But simulating it is straightforward.
+:::
+
+## Generalized Search Algorithms
+
+:::: {.columns}
+::: {.column width=50%}
+![](figures/multiple-optima.svg)
+:::
+::: {.column width=50%}
+Evaluate the model to find good candidates, instead of solving equations.
+
+- **Gradient-based methods**
+- **Evolutionary algorithms**: sample candidates, keep improvements (`Metaheuristics.jl`)
+:::
+::::
+
+::: {.notes}
+Evolutionary algorithms only need to run the model and score the result, so they work on any simulation model, including the lake. They cannot guarantee that what they found is the optimum. Differential evolution, which we use below, is one evolutionary algorithm: it keeps a population of candidate decisions and mixes them to propose new ones.
+:::
+
+## Gradient Descent
+
+```{julia}
+#| label: fig-gradient-descent
+#| fig-cap: "Gradient descent from two starting points on the same function."
+#| echo: true
+#| code-fold: true
+
+example_objective(x) = 4x^4 - 10(x + 2)^3 - 6(x - 15)^2 + 2(x + 4)^2
+example_slope(x) = 16x^3 - 30(x + 2)^2 - 12(x - 15) + 4(x + 4)
+
+# Iterate x_{n+1} = x_n - step_size * slope(x_n), keeping every iterate
+function descend(start, step_size, n_steps)
+    path = zeros(n_steps + 1)
+    path[1] = start
+    for n in 1:n_steps
+        path[n+1] = path[n] - step_size * example_slope(path[n])
+    end
+    return path
+end
+
+step_size = 0.001
+path_left = descend(0, step_size, 2000)
+path_right = descend(1, step_size, 2000)
+shown = 1:40                     # the first 40 steps; converged by step 35
+# The local maximum between the two starts, where the slope is zero
+local_max = find_zero(example_slope, (0, 1))
+local_min = path_left[end]
+global_min = path_right[end]
+
+p_descent = plot(-4:0.01:5, example_objective, color=:black,
+    xlabel="Decision variable", ylabel="Objective", ylims=(-1800, -1300),
+    xlims=(-4, 5))
+scatter!(p_descent, path_left[shown], example_objective.(path_left[shown]),
+    color=cb_blue, markersize=6)
+scatter!(p_descent, path_right[shown], example_objective.(path_right[shown]),
+    color=cb_vermillion, markersize=6, markershape=:diamond)
+# The global minimum's value, to show that the local minimum is higher
+hline!(p_descent, [example_objective(global_min)], color=:gray50,
+    linestyle=:dot, linewidth=2)
+annotate!(p_descent, -0.15, example_objective(0) + 40,
+    text("start at 0", 16, :right, plot_font))
+annotate!(p_descent, 1.15, example_objective(1) + 40,
+    text("start at 1", 16, :left, plot_font))
+annotate!(p_descent, local_min, example_objective(local_min) - 35,
+    text("local minimum", 16, :center, plot_font))
+annotate!(p_descent, global_min, example_objective(global_min) - 30,
+    text("global minimum", 16, :center, plot_font))
+annotate!(p_descent, -3.9, example_objective(global_min) - 20,
+    text("global minimum value", 14, :left, plot_font, :gray30))
+plot!(p_descent, size=(1100, 470), left_margin=12mm, right_margin=8mm,
+    bottom_margin=12mm, top_margin=5mm)
+```
+
+::: {.notes}
+The update is $x_{n+1} = x_n - \eta f'(x_n)$ with $\eta = 0.001$. From 0 it stops at the local minimum (x = `{julia} three(local_min)`); from 1, at the global one (x = `{julia} three(global_min)`). The method only moves in the direction in which the objective decreases, so with a small step it cannot reach a lower minimum on the other side of a local maximum (here at x = `{julia} three(local_max)`). The step size also affects the result: too large a step can jump past a minimum or diverge. In either case the algorithm returns a number with no warning.
+:::
+
+## What Can Go Wrong With Search?
+
+:::: {.columns}
+::: {.column width=50%}
+Search algorithms can:
+
+- need **many evaluations**;
+- stop at **local optima**;
+- fail if not **tuned**;
+- rely on **heuristics** for convergence.
+:::
+::: {.column width=50%}
+![](figures/gradient-descent-meme.jpeg)
+:::
+::::
+
+::: {.notes}
+Each model evaluation in the lake search below simulates a plan over 1,000 hundred-year inflow sequences, and the search makes 10,000 of them, so evaluations are not free. There is no relaxation bound or optimality gap to show how far the search is from the optimum.
+:::
+
+## Simulation-Optimization
+
+:::: {.columns}
+::: {.column width=45%}
+**Simulation-optimization** uses a simulation model to map decisions and other inputs to outcomes, and a search algorithm to look for good decisions.
+:::
+::: {.column width=55%}
+![](figures/math-model.png)
+:::
+::::
+
+::: {.notes}
+The search only uses model evaluations, so it can be applied almost anywhere.
+:::
+
+## Searching for Release Strategies
+
+```{julia}
+#| echo: true
+#| code-fold: true
+#| output: false
+
+# The search uses 1,000 inflow sequences; 10,000 new ones are for checking
+train_inflows = inflows
+Random.seed!(99)
+new_inflows = rand(LogNormal(log(3), 0.5), n_years, 10_000)
+base_reliability_of(release, inflow) = reliability(release, inflow, s_base,
+    r_base, m_base, q_base, P_crit_base)
+
+# Each year's release is between 0 and 10 μg/L per year
+release_bounds = boxconstraints(lb=zeros(n_years), ub=10 .* ones(n_years))
+
+# Differential evolution with sense = 1 to minimize mean release, -1 to
+# maximize it. Metaheuristics takes (objective, [constraints <= 0],
+# [equality constraints]); there are no equalities, so the last is zeros(1).
+function lake_search(sense, seed)
+    function objective(release)
+        shortfall = 0.9 - base_reliability_of(release, train_inflows)
+        return (sense * mean(release), [shortfall], zeros(1))
+    end
+    options = Options(f_calls_limit=10_000, seed=seed)
+    result = Metaheuristics.optimize(objective, release_bounds,
+        DE(options=options))
+    return minimizer(result)
+end
+```
+
+- **Decisions**: a release $a_t \in [0, 10]$ for each of $T = 100$ years: 100 variables.
+- **Objective**: maximize mean release, subject to reliability ≥ 0.9 on 1,000 inflow sequences.
+- **Search**: differential evolution, 10,000 model evaluations.
+- **Check**: 10,000 new inflow sequences not used in optimization.
+
+## Testing: A Positive Control
+
+```{julia}
+#| echo: true
+#| code-fold: true
+#| output: false
+
+# Minimizing release: the true answer is to release nothing
+known_answer = [lake_search(1, seed) for seed in 1:2]
+known_reliability = [base_reliability_of(plan, train_inflows)
+    for plan in known_answer]
+```
+
+Suppose we ask the method to *minimize* release, subject to the same constraint. Zero release is feasible (reliability `{julia} two(base_reliability_of(zeros(n_years), train_inflows))`), so the answer must be **0**.
+
+The search returns mean releases of `{julia} two(mean(known_answer[1]))` and `{julia} two(mean(known_answer[2]))` (seeds 1 and 2). Both plans meet the constraint, and nothing in the output says they are far from the optimum.
+
+::: {.notes}
+The search stops when its budget of evaluations runs out and reports its best plan so far. With 100 decision variables, differential evolution's default population is 1,000 candidates, so 10,000 evaluations are about ten generations: far too few to converge. The plans' reliabilities are `{julia} two(known_reliability[1])` and `{julia} two(known_reliability[2])`. Without the known answer, a reported mean release of `{julia} two(mean(known_answer[1]))` would have looked plausible.
+:::
+
+## Maximizing Release With 100 Variables
+
+```{julia}
+#| label: fig-lake-search
+#| fig-cap: "Releases chosen by the search (seed 1) and the best constant release."
+#| echo: true
+#| code-fold: true
+
+searched = [lake_search(-1, seed) for seed in 1:2]
+
+# The largest constant release meeting the constraint on the same 1,000
+# sequences: halve the interval between a release that meets it and one
+# that does not, 40 times
+function best_constant(inflow)
+    low, high = 0, 10
+    for iteration in 1:40
+        middle = (low + high) / 2
+        if base_reliability_of(fill(middle, n_years), inflow) >= 0.9
+            low = middle      # meets the target: the answer is at least middle
+        else
+            high = middle     # too risky: the answer is below middle
+        end
+    end
+    return low
+end
+constant_release = best_constant(train_inflows)
+
+p_search = plot(1:n_years, searched[1], color=cb_vermillion, linewidth=2,
+    label="search (100 variables)", xlabel="Year",
+    ylabel="P release (μg/L per year)")
+hline!(p_search, [constant_release], color=cb_blue, linestyle=:dash,
+    label="best constant release")
+plot!(p_search, size=(1100, 290), legend=:outertopright, ylims=(0, 10),
+    left_margin=12mm, right_margin=8mm, bottom_margin=12mm, top_margin=5mm)
+```
+
+The search's plans release `{julia} two(mean(searched[1]))` and `{julia} two(mean(searched[2]))` on average; the best constant release (the largest meeting 0.9) is `{julia} two(constant_release)`.
+
+::: {.notes}
+Reliability falls as the constant release rises, so the largest constant release that meets 0.9 can be found by repeatedly halving the interval between a release that meets the target and one that does not. The search's 100 variables could in principle do at least as well as one constant, but with 10,000 evaluations it does not get there.
+:::
+
+## Checking on New Inflow Sequences
+
+```{julia}
+#| echo: false
+#| output: asis
+
+println("| Plan | Mean release | Reliability, search set | Reliability, new |")
+println("|:--|--:|--:|--:|")
+for seed in 1:2
+    println("| Search, seed $seed | $(two(mean(searched[seed]))) | ",
+        two(base_reliability_of(searched[seed], train_inflows)), " | ",
+        two(base_reliability_of(searched[seed], new_inflows)), " |")
+end
+constant_plan = fill(constant_release, n_years)
+println("| Best constant release | $(two(constant_release)) | ",
+    two(base_reliability_of(constant_plan, train_inflows)), " | ",
+    two(base_reliability_of(constant_plan, new_inflows)), " |")
+```
+
+::: {.notes}
+Holding back sequences the search never uses is an out-of-sample check. "Search set": the 1,000 sequences the search used; "new": 10,000 others. With 1,000 sequences, the two agree.
+:::
+
+```{julia}
+#| echo: false
+#| output: false
+
+# Checks behind the claims on the slides
+@assert base_reliability >= 0.9
+@assert low_sigma_share > high_sigma_share
+# σ and median inflow have the largest Morris effects, σ first
+@assert sortperm(mu_star, rev=true)[1:2] == [4, 3]
+@assert argmax(sobol.ST) == 4 && argmax(narrow_sobol.ST) == 3
+@assert all(sobol.ST .>= sobol.S1 .- 0.02)
+# The known-answer runs meet the constraint but release far more than 0
+@assert all(known_reliability .>= 0.9)
+@assert all(mean.(known_answer) .> 1)
+# One constant beats both 100-variable searches
+@assert all(mean.(searched) .< constant_release)
+# The plan just meets the target at the baseline
+@assert base_reliability < 0.95
+# Failures also cluster at high median inflow
+median_values = parameter_sets[:, 3]
+low_median = median_values .<= quantile(median_values, 1 / 3)
+high_median = median_values .>= quantile(median_values, 2 / 3)
+@assert mean(meets[low_median]) > mean(meets[high_median])
+# σ and median inflow also have the largest σ_i; points inside the axes
+@assert Set(sortperm(ee_sd, rev=true)[1:2]) == Set([3, 4])
+@assert maximum(mu_star) < 1.1 && maximum(ee_sd) < 1.1
+# First-order indices sum close to 1 (small interactions); all within 0-1
+@assert sum(sobol.S1) > 0.9
+@assert all(sobol.ST .<= 1) && all(narrow_sobol.ST .<= 1)
+# With σ narrowed, median inflow then the loss rate
+@assert sortperm(narrow_sobol.ST, rev=true)[1:2] == [3, 2]
+# Search-set and new reliabilities agree with 1,000 sequences
+for plan in [searched[1], searched[2], fill(constant_release, n_years)]
+    @assert abs(base_reliability_of(plan, train_inflows) -
+        base_reliability_of(plan, new_inflows)) < 0.02
+end
+```
 
 # Key Takeaways and Upcoming Schedule
 
 ## Key Takeaways
 
 ::: {.incremental}
-- With competing objectives there is no single optimum, only **non-dominated** plans, each a different tradeoff.
-- Choosing among them is a value judgment, made before (weights) or after (the front).
-- A plan optimal under one set of assumptions can fail under others; **robustness** is the share of states of the world in which it meets the target.
-- In **sensitivity analysis**, we ask which inputs drive the outcome; the answer depends on the ranges assumed.
+- An optimal plan is only optimal for the model; sensitivity analysis asks which of the model's assumptions the answer depends on.
+- Local sensitivities (like shadow prices) hold near one point; global methods (Morris, Sobol') cover each factor's whole range, and their rankings depend on the ranges.
+- Simulation-optimization works on any model we can simulate but guarantees nothing: check it on a known answer and on fresh samples.
 :::
 
 ## Next Classes
 
-**Wednesday**: Limits of Optimization and Course Synthesis.
+**Wednesday**: Multiple Objectives, Robustness, and Course Synthesis.
 
 **Monday, Dec 7**: Quiz 6, then a project session.
 

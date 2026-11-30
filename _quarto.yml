@@ -115,10 +115,10 @@ website:
           text: "Lab 1"
         - href: labs/lab02/lab02.qmd
           text: "Lab 2"
-        - href: labs/index.qmd#schedule
-          text: "Lab 3 (Nov. 11)"
-        - href: labs/index.qmd#schedule
-          text: "Lab 4 (Nov. 23)"
+        - href: labs/lab03/lab03.qmd
+          text: "Lab 3"
+        - href: labs/lab04/lab04.qmd
+          text: "Lab 4"
     - title: "Homework"
       style: docked
       search: false

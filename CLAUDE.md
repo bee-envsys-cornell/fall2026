@@ -172,8 +172,9 @@ Lectures 8-2 and 9-1 share one two-stack, three-receptor LP, and 15-2 reuses it 
 - The optimum is quoted to two decimals ($R_1$ = 0.90, $R_2$ = 0.67, \$1.7M/yr), with removals in g/s
   computed from those values. The shadow prices are 2.16 (C2) and 0.36 (C3), in \$1000/yr per µg/m³.
 - In JuMP, 9-1 writes the model first line by line (`R1`, `R2`, C1–C3 typed in), then with indices.
-- A number quoted in more than one of these decks has to match after any change. 15-2 (Dec 2) still
-  uses the g/s form.
+- A number quoted in more than one of these decks has to match after any change. 15-2 (Dec 2)
+  re-solves this LP under stability classes B, D and F with the same fractions and the factors rounded
+  the same way (Nov 29, 2026).
 
 ## Writing homework problems
 
