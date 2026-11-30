@@ -107,7 +107,7 @@ three(x) = @sprintf("%.3f", x)
 @Ackoff1979-ix: consider a team's large LP for a public agency.
 
 - "Optimal" strategy was compared to the managers' decisions **evaluated by the same model.**
-- Political impacts were left out as being "neither quantifiable nor predictable."
+- Managers modified the "optimal" strategy for missing factors, but the impact of these adjustments was never evaluated.
 
 ::: {.notes}
 The team had estimated an annual saving by feeding the managers' actual decisions into its own model and comparing their cost with the model's optimum. The team never analyzed the managers' adjustments, and told Ackoff that political changes are "neither quantifiable nor predictable".
