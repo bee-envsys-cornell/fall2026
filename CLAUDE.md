@@ -16,9 +16,8 @@ Four things worth knowing before the first edit, because each has already caused
 3. **Rendering is not verification.** Invalid markup routinely renders without erroring. Render, then
    convert to images and look at the output.
 
-4. **A file's existence does not mean it is current.** Much of `slides/` is still an unrevised copy of
-   last year's decks, and `data/schedule.csv` is contaminated with a different course. AGENTS.md lists
-   what is known stale.
+4. **A file's existence does not mean it is current.** Check that a deck is linked from `schedule.qmd`
+   before treating it as this year's. AGENTS.md lists what is known stale.
 
 ## Writing code for slides and assignments
 
