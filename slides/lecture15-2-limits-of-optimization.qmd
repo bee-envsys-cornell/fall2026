@@ -57,8 +57,6 @@ using Roots
 using Statistics
 using DataFrames
 using XLSX
-using JuMP
-using HiGHS
 using Printf
 
 plot_font = "Palatino Roman"
@@ -96,15 +94,9 @@ end
 
 ## Sensitivity Analysis and Simulation-Optimization
 
-**Global sensitivity analysis**: reliability depends most on inflow variability $\sigma$, then median inflow; the ranking depends on the ranges.
-
-**Simulation-optimization**: works on any model we can simulate; check it on a known answer and on fresh samples.
+**Global sensitivity analysis**: How important are uncertain parameters? Global vs. local, one-at-a-time vs. all-at-once.
 
 **Today**: what if the objectives compete, and nobody agrees on the probabilities?
-
-## Questions?
-
-{{< include _poll-prompt.qmd >}}
 
 # Multiple Objectives
 
@@ -118,83 +110,6 @@ Often several objectives at once: cost, environmental quality, reliability.
 
 ::: {.notes}
 Most environmental systems are managed for several things at once, usually some version of cost, environmental quality, and reliability. Some pull against each other: cheap generation against emissions, storing water for irrigation against keeping space free for floods.
-:::
-
-## What Does It Mean to "Optimize" Several Objectives?
-
-One answer: a **weighted sum**, $\sum_i w_i Z_i$ (each $Z_i$ lower-is-better, $w_i > 0$, $\sum_i w_i = 1$). Another: turn all but one into constraints.
-
-***What do both approaches need before we optimize?***
-
-::: {.fragment .fade-in}
-Judgments made *a priori*: the weights, or the acceptable limits.
-
-***What if we leave the objectives unaggregated?***
-:::
-
-::: {.notes}
-Weighting is straightforward once you have the weights, but it needs the objectives normalized, and the weights are hard to interpret ("what does 0.3 on reliability mean?"). Minimizing a weighted sum with positive weights always gives a non-dominated plan, but where the front is not convex, some non-dominated plans are not the best for any choice of weights. Constraints need an acceptable limit chosen before you know what it costs. The alternative is to keep the objectives separate and look at the tradeoffs directly.
-:::
-
-## Dominance
-
-One plan **dominates** another if it is at least as good on every objective and strictly better on at least one.
-
-A plan is **non-dominated** if no other plan dominates it.
-
-The non-dominated plans form the **Pareto front**. Each is a different tradeoff between the objectives.
-
-::: {.notes}
-"At least as good" depends on direction: lower cost is better, more phosphorus removed is better. A plan that ties another on every objective but one, and is worse on that one, is dominated. Nothing on the front is better than anything else on the front without a judgment about how much of one objective is worth how much of another.
-:::
-
-## Which Plans Are Non-Dominated?
-
-| Plan | Cost (\$M/yr) ↓ | P removed (kg/yr) ↑ | Overflows (/yr) ↓ |
-|:--:|--:|--:|--:|
-| A | 2.0 | 30 | 6 |
-| B | 2.5 | 40 | 4 |
-| C | 2.6 | 35 | 5 |
-| D | 1.8 | 25 | 6 |
-| E | 3.0 | 40 | 4 |
-
-::: {.fragment .fade-in}
-```{julia}
-#| echo: false
-#| output: asis
-
-# Stormwater plans: minimize cost, maximize phosphorus removed, minimize overflows
-plan_names = ["A", "B", "C", "D", "E"]
-plan_cost = [2, 2.5, 2.6, 1.8, 3]
-plan_phosphorus = [30, 40, 35, 25, 40]
-plan_overflow = [6, 4, 5, 6, 4]
-n_plans = length(plan_names)
-
-# Plan j dominates plan k: at least as good on every objective, strictly better on one
-function dominates(j, k)
-    no_worse = plan_cost[j] <= plan_cost[k] && plan_phosphorus[j] >= plan_phosphorus[k] &&
-        plan_overflow[j] <= plan_overflow[k]
-    better = plan_cost[j] < plan_cost[k] || plan_phosphorus[j] > plan_phosphorus[k] ||
-        plan_overflow[j] < plan_overflow[k]
-    return no_worse && better
-end
-
-# A plan is non-dominated unless some other plan dominates it
-non_dominated = trues(n_plans)
-for k in 1:n_plans
-    for j in 1:n_plans
-        if j != k && dominates(j, k)
-            non_dominated[k] = false
-        end
-    end
-end
-non_dominated_names = join(plan_names[non_dominated], ", ")
-println("Plans **", non_dominated_names, "** are non-dominated; B dominates C and E.")
-```
-:::
-
-::: {.notes}
-Board item. Arrows in the header: lower is better for cost and overflows, higher is better for phosphorus removed. Working: compare each plan against the others. C against B: B is cheaper (2.5 vs 2.6), removes more (40 vs 35) and overflows less (4 vs 5), so B dominates C. E against B: same phosphorus, same overflows, but E costs more, so B dominates E. This is the case a "strictly better on every objective" definition gets wrong: it would keep E. A, B and D survive: D is cheapest, B removes the most and has the fewest overflows, and A is between them on cost and phosphorus. None of A, B, D is better than the others without saying how much a dollar is worth in phosphorus and in overflows.
 :::
 
 ## The Shallow Lake Model
@@ -265,11 +180,29 @@ $$\text{reliability} = \frac{1}{1000} \sum_{j=1}^{1000} \mathbb{1}\Big[\max_{t} 
 $\mathbb{1}[\cdot]$ is 1 if the condition holds and 0 otherwise, and $P_{t,j}$ is the phosphorus in year $t$ of inflow sequence $j$. Every plan is evaluated on the same 1,000 sequences. A constant release of 5 μg/L every year is one of the 441.
 :::
 
-## Release Against Reliability
+## What Does It Mean to "Optimize" Several Objectives?
+
+One answer: a **weighted sum**, $\sum_i w_i Z_i$ (each $Z_i$ lower-is-better, $w_i > 0$, $\sum_i w_i = 1$). Another: turn all but one into constraints and explore sensitivities.
+
+***What do both approaches need before we optimize?***
+
+::: {.fragment .fade-in}
+Judgments made *a priori*: the weights, or the acceptable limits. ***Why is this potentially fraught?***
+:::
+
+::: {.notes}
+Weighting is straightforward once you have the weights, but it needs the objectives normalized, and the weights are hard to interpret ("what does 0.3 on reliability mean?"). Minimizing a weighted sum with positive weights always gives a non-dominated plan, but where the front is not convex, some non-dominated plans are not the best for any choice of weights. Constraints need an acceptable limit chosen before you know what it costs. The alternative is to keep the objectives separate and look at the tradeoffs directly.
+:::
+
+## Multiple Objectives
+
+An alternative: keep objectives separate and disaggregated. **What does it mean to optimize across multiple objectives in this case**?
+
+## Release and Reliability of Every Plan
 
 ```{julia}
-#| label: fig-lake-front
-#| fig-cap: "Mean release and reliability for 441 two-period release plans; the non-dominated plans form the front."
+#| label: fig-lake-plans
+#| fig-cap: "Mean release and reliability of all 441 two-period release plans, each simulated over the same 1,000 inflow sequences."
 #| echo: true
 #| code-fold: true
 
@@ -309,16 +242,109 @@ for k in 1:n_lake_plans
         q_base, P_crit_base)
 end
 
-# Non-dominated: no other plan releases at least as much, is at least as
-# reliable, and is better on one of the two
+p_plans = scatter(mean_release, lake_reliability, color=:black, markersize=4,
+    markerstrokewidth=0, xlabel="Mean P release (μg/L per year)",
+    ylabel="Reliability")
+# Both objectives are maximized: better is up and to the right
+plot!(p_plans, [8.3, 9.6], [0.55, 0.85], arrow=true, color=cb_blue,
+    linewidth=3)
+annotate!(p_plans, 8.2, 0.5, text("better", 16, :left, plot_font))
+plot!(p_plans, size=(1100, 460), xlims=(0, 10.2), ylims=(-0.03, 1.05),
+    left_margin=12mm, right_margin=8mm, bottom_margin=12mm, top_margin=5mm)
+```
+
+::: {.notes}
+Each point is one plan, simulated over the same 1,000 inflow sequences: an exhaustive search over a small set of plans. A search over a larger set, such as one release per year, evaluates a cloud of plans like this one. No plan is best on both objectives: the most reliable plans release little, and the plans that release the most cross the threshold in almost every sequence.
+:::
+
+
+## Dominance
+
+One plan **dominates** another if it is at least as good on every objective and strictly better on at least one.
+
+A plan is **non-dominated** if no other plan dominates it.
+
+The non-dominated plans form the **Pareto front**. Each is a different tradeoff between the objectives.
+
+::: {.notes}
+"At least as good" depends on direction: for the lake, more release and more reliability are both better. A plan that ties another on one objective and is worse on the other is dominated. Nothing on the front is better than anything else on the front without a judgment about how much of one objective is worth how much of another.
+:::
+
+## Which Plans Does This Plan Dominate?
+
+```{julia}
+#| label: fig-dominance
+#| fig-cap: "One plan (6 μg/L per year, then 2), the plans it dominates (blue) and the plans that dominate it (orange)."
+#| echo: true
+#| code-fold: true
+
+# Plan j dominates plan k: at least as good on both objectives, better on one
+function plan_dominates(j, k)
+    no_worse = mean_release[j] >= mean_release[k] &&
+        lake_reliability[j] >= lake_reliability[k]
+    better = mean_release[j] > mean_release[k] ||
+        lake_reliability[j] > lake_reliability[k]
+    return no_worse && better
+end
+
+# The plan to compare against: 6 μg/L per year in years 1-50, then 2
+this_plan = findfirst((early_release .== 6) .& (late_release .== 2))
+dominated_by_this = zeros(Bool, n_lake_plans)
+dominating_this = zeros(Bool, n_lake_plans)
+for k in 1:n_lake_plans
+    dominated_by_this[k] = plan_dominates(this_plan, k)
+    dominating_this[k] = plan_dominates(k, this_plan)
+end
+neither = .!(dominated_by_this .| dominating_this)
+neither[this_plan] = false
+this_release = mean_release[this_plan]
+this_reliability = lake_reliability[this_plan]
+
+# Shaded boxes: everything it beats (lower left), everything that beats it
+# (upper right)
+p_dom = plot(Shape([0, this_release, this_release, 0],
+    [-0.03, -0.03, this_reliability, this_reliability]), color=cb_blue,
+    alpha=0.15, linewidth=0)
+plot!(p_dom, Shape([this_release, 10.2, 10.2, this_release],
+    [this_reliability, this_reliability, 1.05, 1.05]), color=cb_vermillion,
+    alpha=0.15, linewidth=0)
+scatter!(p_dom, mean_release[neither], lake_reliability[neither],
+    color=:gray70, markersize=4, markerstrokewidth=0)
+scatter!(p_dom, mean_release[dominated_by_this],
+    lake_reliability[dominated_by_this], color=cb_blue, markersize=5,
+    markerstrokewidth=0)
+scatter!(p_dom, mean_release[dominating_this],
+    lake_reliability[dominating_this], color=cb_vermillion, markersize=5,
+    markerstrokewidth=0, markershape=:diamond)
+scatter!(p_dom, [this_release], [this_reliability], color=:black,
+    markersize=10)
+annotate!(p_dom, this_release + 0.15, this_reliability - 0.08,
+    text("this plan", 16, :left, plot_font))
+annotate!(p_dom, 0.2, 0.08, text("it dominates these", 16, :left, plot_font))
+annotate!(p_dom, 10, 0.95, text("these dominate it", 16, :right, plot_font))
+plot!(p_dom, xlabel="Mean P release (μg/L per year)", ylabel="Reliability",
+    size=(1100, 460), xlims=(0, 10.2), ylims=(-0.03, 1.05),
+    left_margin=12mm, right_margin=8mm, bottom_margin=12mm, top_margin=5mm)
+```
+
+::: {.notes}
+The plan shown releases `{julia} num(this_release)` μg/L per year on average with reliability `{julia} two(this_reliability)`. It dominates the `{julia} count(dominated_by_this)` plans in the blue box, including the plans with the same mean release and less reliability, and the `{julia} count(dominating_this)` plans in the orange box dominate it. Plans in the other two corners are better on one objective and worse on the other, so neither dominates. A plan that ties another on one objective and is worse on the other is dominated.
+:::
+
+
+## Finding the Pareto Front
+
+```{julia}
+#| label: fig-lake-front
+#| fig-cap: "Mean release and reliability for 441 two-period release plans; the non-dominated plans form the front."
+#| echo: true
+#| code-fold: true
+
+# Drop every plan that another plan dominates; what is left is the front
 on_front = trues(n_lake_plans)
 for k in 1:n_lake_plans
     for j in 1:n_lake_plans
-        no_worse = mean_release[j] >= mean_release[k] &&
-            lake_reliability[j] >= lake_reliability[k]
-        better = mean_release[j] > mean_release[k] ||
-            lake_reliability[j] > lake_reliability[k]
-        if no_worse && better
+        if plan_dominates(j, k)
             on_front[k] = false
         end
     end
@@ -341,20 +367,68 @@ p_front = scatter(mean_release, lake_reliability, color=:gray70, markersize=4,
     legend=:bottomleft)
 plot!(p_front, mean_release[front_order], lake_reliability[front_order],
     color=cb_vermillion, linewidth=3, marker=:circle, markersize=6,
-    label="non-dominated")
+    label="non-dominated ($(count(on_front)) of $(n_lake_plans))")
 hline!(p_front, [0.9], color=:black, linestyle=:dot, linewidth=2,
     label="reliability 0.9")
 scatter!(p_front, [mean_release[best_plan]], [lake_reliability[best_plan]],
     color=cb_blue, markersize=11, markershape=:star5,
     label="most release at 0.9")
-plot!(p_front, size=(1100, 270), xlims=(0, 10.2), ylims=(-0.03, 1.05),
+plot!(p_front, size=(1100, 460), xlims=(0, 10.2), ylims=(-0.03, 1.05),
     left_margin=12mm, right_margin=8mm, bottom_margin=12mm, top_margin=5mm)
 ```
 
-`{julia} count(on_front)` of `{julia} n_lake_plans` plans are non-dominated. At the starred plan's mean release (`{julia} num(mean_release[best_plan])` μg/L per year), timing alone moves reliability from `{julia} two(minimum(lake_reliability[same_mean]))` to `{julia} two(maximum(lake_reliability[same_mean]))`.
 
 ::: {.notes}
-Each gray column is a set of plans with the same mean release but different timing. The front is the part of the upper envelope where more release costs reliability. Reading it left to right: reliability is near 1 at low releases, then falls to zero. The starred plan is the plan on the front with the most release at reliability 0.9; it releases `{julia} num(early_release[best_plan])` μg/L per year in years 1–50 and `{julia} num(late_release[best_plan])` in years 51–100. At its mean release it is also the most reliable timing; the least reliable releases `{julia} num(early_release[same_mean[argmin(lake_reliability[same_mean])]])` and then `{julia} num(late_release[same_mean[argmin(lake_reliability[same_mean])]])`.
+Dropping every dominated plan leaves `{julia} count(on_front)` of `{julia} n_lake_plans`: the **Pareto front**, each a different tradeoff. At the starred plan's mean release (`{julia} num(mean_release[best_plan])` μg/L per year), timing alone moves reliability from `{julia} two(minimum(lake_reliability[same_mean]))` to `{julia} two(maximum(lake_reliability[same_mean]))`. Each gray column is a set of plans with the same mean release but different timing. The front is the part of the upper envelope where more release costs reliability. Reading it left to right: reliability is near 1 at low releases, then falls to zero. The starred plan is the plan on the front with the most release at reliability 0.9; it releases `{julia} num(early_release[best_plan])` μg/L per year in years 1–50 and `{julia} num(late_release[best_plan])` in years 51–100. At its mean release it is also the most reliable timing; the least reliable releases `{julia} num(early_release[same_mean[argmin(lake_reliability[same_mean])]])` and then `{julia} num(late_release[same_mean[argmin(lake_reliability[same_mean])]])`.
+:::
+
+## Which Plans Are Non-Dominated?
+
+| Plan | Cost (\$M/yr) ↓ | P removed (kg/yr) ↑ | Overflows (/yr) ↓ |
+|:--:|--:|--:|--:|
+| A | 2.0 | 30 | 6 |
+| B | 2.5 | 40 | 4 |
+| C | 2.6 | 35 | 5 |
+| D | 1.8 | 25 | 6 |
+| E | 3.0 | 40 | 4 |
+
+::: {.fragment .fade-in}
+```{julia}
+#| echo: false
+#| output: asis
+
+# Stormwater plans: minimize cost, maximize phosphorus removed, minimize overflows
+plan_names = ["A", "B", "C", "D", "E"]
+plan_cost = [2, 2.5, 2.6, 1.8, 3]
+plan_phosphorus = [30, 40, 35, 25, 40]
+plan_overflow = [6, 4, 5, 6, 4]
+n_plans = length(plan_names)
+
+# Plan j dominates plan k: at least as good on every objective, strictly better on one
+function dominates(j, k)
+    no_worse = plan_cost[j] <= plan_cost[k] && plan_phosphorus[j] >= plan_phosphorus[k] &&
+        plan_overflow[j] <= plan_overflow[k]
+    better = plan_cost[j] < plan_cost[k] || plan_phosphorus[j] > plan_phosphorus[k] ||
+        plan_overflow[j] < plan_overflow[k]
+    return no_worse && better
+end
+
+# A plan is non-dominated unless some other plan dominates it
+non_dominated = trues(n_plans)
+for k in 1:n_plans
+    for j in 1:n_plans
+        if j != k && dominates(j, k)
+            non_dominated[k] = false
+        end
+    end
+end
+non_dominated_names = join(plan_names[non_dominated], ", ")
+println("Plans **", non_dominated_names, "** are non-dominated; B dominates C and E.")
+```
+:::
+
+::: {.notes}
+Board item. Arrows in the header: lower is better for cost and overflows, higher is better for phosphorus removed. Working: compare each plan against the others. C against B: B is cheaper (2.5 vs 2.6), removes more (40 vs 35) and overflows less (4 vs 5), so B dominates C. E against B: same phosphorus, same overflows, but E costs more, so B dominates E. This is the case a "strictly better on every objective" definition gets wrong: it would keep E. A, B and D survive: D is cheapest, B removes the most and has the fewest overflows, and A is between them on cost and phosphorus. None of A, B, D is better than the others without saying how much a dollar is worth in phosphorus and in overflows.
 :::
 
 ## Choosing From the Front
@@ -410,6 +484,20 @@ Stochastic programming assumes the scenarios come with probabilities. Here, the 
 Different answers can come from different, defensible beliefs about the economy and policy. Deep uncertainty is not the same as "very uncertain": it means experts disagree about the distribution itself, and often about the model and about how to value the outcomes too. For the lake, the recycling steepness and the loss rate have not been measured, and the inflow distribution depends on land use decades from now.
 :::
 
+## Unknown Unknowns
+
+::: {.quote}
+> Reports that say that something hasn't happened are always interesting to me, because as we know, there are **known knowns**; there are things **we know we know**. We also know there are **known unknowns**; that is to say **we know there are some things we do not know**. But there are also **unknown unknowns** — the ones **we don't know we don't know**. And if one looks throughout the history of our country and other free countries, **it is the latter category that tends to be the difficult ones**.
+
+::: {.cite}
+-- Donald Rumsfeld, 2002 (emphasis mine)
+:::
+:::
+
+::: {.notes}
+From a Department of Defense news briefing in February 2002. Defense engineers and NASA used the categories for decades before.
+:::
+
 ## Shallow and Deep Uncertainty
 
 ::: {.quote}
@@ -425,7 +513,7 @@ Different answers can come from different, defensible beliefs about the economy 
 - **Unknown unknowns**: "deep".
 
 ::: {.notes}
-The categories are best known from Donald Rumsfeld's February 2002 Pentagon briefing; defense engineers and NASA used them for decades before. Optimization assumes known knowns and shallow known unknowns: the model, the parameters and the probabilities are treated as known.
+Optimization assumes known knowns and shallow known unknowns: the model, the parameters and the probabilities are treated as known.
 :::
 
 # Robustness
@@ -446,6 +534,21 @@ A plan is **robust** if it performs acceptably across many plausible **states of
 Ackoff's point is about the predict-and-prepare approach: an optimal plan is prepared for one predicted future, and its value depends on how good the prediction is. A state of the world is one set of values for the uncertain factors.
 :::
 
+## Robustness Metrics
+
+| Metric | Robustness is a plan's... |
+|:--------|:-------------------------|
+| Satisficing | share of states that meet a target |
+| Mean (Laplace) | average performance across states |
+| Maximin | worst performance across states |
+| Minimax regret | largest shortfall from the best plan in each state |
+
+Different metrics can rank the same plans differently [@Herman2015-rb; @McPhail2018-rm].
+
+::: {.notes}
+Herman et al. group robustness measures into regret and satisficing. Regret can be measured from a plan's own expected performance or, as here, from the best plan in each state; satisficing is usually the share of sampled states in which a plan meets its performance thresholds (Starr's domain criterion). McPhail et al. describe each metric as three choices: how each state's performance is transformed (as it is, as regret, or whether a threshold is met), which states count (all of them, the worst, or some percentiles), and how they are summarized (mean, variance, or the value itself). Maximin is the most risk-averse of these; the mean treats every sampled state as equally likely, which brings back a probability. For the lake we use satisficing, because it needs only the reliability target.
+:::
+
 ## States of the World for the Lake
 
 500 states, each factor drawn uniformly from its range:
@@ -460,7 +563,7 @@ Ackoff's point is about the predict-and-prepare approach: an optimal plan is pre
 **Robustness**: the share of states with reliability ≥ 0.9.
 
 ::: {.notes}
-Robustness here is a satisficing measure: a plan "works" in a state of the world if it meets the reliability target there, and robustness counts the states in which it works. The other common position is regret: how much worse a plan does in each state than the best plan for that state would have done, or than its own baseline performance. Satisficing is easier to explain and needs only a target. The ranges are judgments too, and the factors are drawn independently.
+Robustness here is a satisficing measure: a plan "works" in a state of the world if it meets the reliability target there, and robustness counts the states in which it works. The ranges are judgments too, and the factors are drawn independently.
 :::
 
 ## Four Release Plans
@@ -581,217 +684,6 @@ The 0.99 plan gives up about `{julia} Int(round(100 * (1 - robust_release[3] / r
 The plan with the most release at reliability 0.9 just meets 0.9 under the baseline values, so a state slightly worse than the baseline puts it below the target. Ackoff made a related point: because optimal solutions are "very seldom made adaptive" to changing conditions, they "frequently become less effective than were the often more robust solutions that they replace." The robustness number also depends on the ranges we chose for the factors.
 :::
 
-# An Optimum Is Only As Good As Its Model
-
-## Two Stacks, Three Receptors
-
-```{julia}
-#| label: fig-plume-site
-#| fig-cap: "The two stacks and three receptors from the emissions LP; the wind blows left to right."
-#| echo: true
-#| code-fold: true
-
-standard = 196                            # 1-hour SO₂ standard  [µg/m³]
-stack_location = [(0, 0), (1.5, 200)]     # (downwind [km], crosswind [m])
-emission = [50, 40]                       # uncontrolled emissions  [g/s]
-receptor_name = ["A", "B", "C"]
-receptor_location = [(2.5, 0), (4.5, 120), (4, 250)]
-cost = [20, 30] .* emission   # [$1000/yr per unit fraction removed]
-
-p_site = scatter(first.(stack_location), last.(stack_location), color=:black,
-    markershape=:utriangle, markersize=12,
-    xlabel="Downwind (km)", ylabel="Crosswind (m)")
-scatter!(p_site, first.(receptor_location), last.(receptor_location),
-    color=cb_blue, markersize=10)
-stack_text = ["Stack 1, 50 g/s", "Stack 2, 40 g/s"]
-for i in 1:2
-    annotate!(p_site, stack_location[i][1], stack_location[i][2] + 50,
-        text(stack_text[i], 14, :center, plot_font))
-end
-for j in 1:3
-    annotate!(p_site, receptor_location[j][1] + 0.12, receptor_location[j][2],
-        text("Receptor " * receptor_name[j], 14, :left, plot_font))
-end
-plot!(p_site, size=(1100, 240), xlims=(-0.5, 5.6), ylims=(-60, 320),
-    left_margin=12mm, right_margin=8mm, bottom_margin=12mm, top_margin=5mm)
-```
-
-- Effective height 41 m; wind 2.5 m/s; limit 196 µg/m³ at each receptor.
-- Decisions $R_1$, $R_2$: the fraction of each stack's SO$_2$ removed, costing $1000 R_1 + 1200 R_2$ (\$1000/yr).
-
-## The Class F Plan
-
-```{julia}
-#| echo: true
-#| code-fold: true
-#| output: false
-
-# Martin (1976): sigma_y = a x^0.894, sigma_z = c x^d + f, with x in km
-stability_coefs = Dict(
-    "B" => (; a=156, c_near=106.6, d_near=1.149, f_near=3.3,
-        c_far=108.2, d_far=1.098, f_far=2),
-    "D" => (; a=68, c_near=33.2, d_near=0.725, f_near=-1.7,
-        c_far=44.5, d_far=0.516, f_far=-13),
-    "F" => (; a=34, c_near=14.35, d_near=0.740, f_near=-0.35,
-        c_far=62.6, d_far=0.180, f_far=-48.6))
-
-# Ground-level concentration [µg/m³] per g/s emitted, under a stability class
-function ground_ugm3(xk, y, coef; H=41, u_wind=2.5)
-    if xk <= 0.05
-        return 0                # upwind, or too close for the formula
-    end
-    sy = coef.a * xk^0.894
-    if xk < 1
-        sz = coef.c_near * xk^coef.d_near + coef.f_near
-    else
-        sz = coef.c_far * xk^coef.d_far + coef.f_far
-    end
-    return 1 / (π * u_wind * sy * sz) * exp(-y^2 / (2sy^2)) *
-        exp(-H^2 / (2sz^2)) * 1e6
-end
-
-# Transmission factors [µg/m³ per g/s] (rows: receptors), rounded to 0.1
-function transmission(coef)
-    t = zeros(3, 2)
-    for j in 1:3
-        for i in 1:2
-            downwind = receptor_location[j][1] - stack_location[i][1]
-            crosswind = receptor_location[j][2] - stack_location[i][2]
-            t[j, i] = round(ground_ugm3(downwind, crosswind, coef); digits=1)
-        end
-    end
-    return t
-end
-
-function emissions_plan(t)
-    model = Model(HiGHS.Optimizer)
-    set_silent(model)
-    @variable(model, 0 <= removal[i in 1:2] <= 1)
-    @objective(model, Min, sum(cost[i] * removal[i] for i in 1:2))
-    @constraint(model, limit[j in 1:3],
-        sum(t[j, i] * emission[i] * (1 - removal[i]) for i in 1:2) <= standard)
-    optimize!(model)
-    return value.(removal), objective_value(model), shadow_price.(limit)
-end
-
-t_F = transmission(stability_coefs["F"])
-removal_F, cost_F, prices_F = emissions_plan(t_F)
-# Cost in $M/yr to one decimal, from $1000/yr
-millions(annual_cost) = @sprintf("%.1f", annual_cost / 1000)
-```
-
-```{julia}
-#| echo: false
-#| output: asis
-
-# The class F LP, with coefficients from the rounded transmission factors
-from_stack = t_F .* emission'                     # [µg/m³] at each receptor
-required = from_stack * [1, 1] .- standard        # reduction needed  [µg/m³]
-whole(x) = Int(round(x))
-println("\$\$\\begin{alignedat}{3}")
-println("& \\min_{R_1, R_2} & \\quad 1000 R_1 + 1200 R_2 & \\\\")
-println("& \\text{subject to:} & $(whole(from_stack[1, 1])) R_1 &\\geq $(whole(required[1])) & \\quad \\text{(C1: receptor A)} \\\\")
-println("& & $(whole(from_stack[2, 1])) R_1 + $(whole(from_stack[2, 2])) R_2 &\\geq $(whole(required[2])) & \\quad \\text{(C2: receptor B)} \\\\")
-println("& & $(whole(from_stack[3, 1])) R_1 + $(whole(from_stack[3, 2])) R_2 &\\geq $(whole(required[3])) & \\quad \\text{(C3: receptor C)} \\\\")
-println("& & 0 \\leq R_1, R_2 \\leq 1 &")
-println("\\end{alignedat}\$\$")
-```
-
-On a clear night (class F), the optimum is $R_1$ = `{julia} two(removal_F[1])`, $R_2$ = `{julia} two(removal_F[2])`, for \$`{julia} millions(cost_F)`M per year.
-
-::: {.notes}
-The plume's stability class enters only through the transmission factors: different weather gives different factors, and so a different LP.
-:::
-
-## The Plan by Stability Class
-
-```{julia}
-#| echo: true
-#| code-fold: true
-#| output: false
-
-classes = ["F", "D", "B"]
-removals = zeros(3, 2)
-class_cost = zeros(3)
-binding = fill("", 3)
-for k in 1:3
-    t = transmission(stability_coefs[classes[k]])
-    removal, total_cost, prices = emissions_plan(t)
-    removals[k, :] = removal
-    class_cost[k] = total_cost
-    is_binding = abs.(prices) .> 1e-6       # nonzero shadow price
-    if any(is_binding)
-        binding[k] = join(["C1", "C2", "C3"][is_binding], ", ")
-    else
-        binding[k] = "none"
-    end
-end
-uncontrolled_B = transmission(stability_coefs["B"]) * emission   # [µg/m³]
-```
-
-```{julia}
-#| echo: false
-#| output: asis
-
-class_label = Dict("F" => "F (clear night)", "D" => "D (overcast)",
-    "B" => "B (sunny afternoon)")
-println("| Stability class | \$R_1\$ | \$R_2\$ | Cost (\\\$M/yr) | Binding constraints |")
-println("|:-----------|----:|----:|-----:|:---------|")
-for k in 1:3
-    println("| ", class_label[classes[k]], " | ", two(removals[k, 1]), " | ",
-        two(removals[k, 2]), " | ", millions(class_cost[k]), " | ",
-        binding[k], " |")
-end
-```
-
-Only the stability class changed; the stacks, receptors, costs and standard are the same.
-
-::: {.notes}
-Only the description of the atmosphere changes, through the transmission factors. Under class D, $R_1$ falls from `{julia} two(removals[1, 1])` to `{julia} two(removals[2, 1])` while $R_2$ stays at `{julia} two(removals[1, 2])`, and the binding constraints change from C2 and C3 to C1 and C3. Under class B, a sunny afternoon, the plumes reach the ground close to the stacks, and with no removal the highest concentration at a receptor is `{julia} Int(round(maximum(uncontrolled_B)))` µg/m³, below the standard.
-:::
-
-## Testing Plans Across Stability Classes
-
-```{julia}
-#| echo: true
-#| code-fold: true
-#| output: false
-
-# Each plan evaluated under another stability class: concentrations at A, B, C
-function check_plan(plan_class, test_class)
-    plan_row = findfirst(classes .== plan_class)
-    t_test = transmission(stability_coefs[test_class])
-    return t_test * (emission .* (1 .- removals[plan_row, :]))
-end
-tests = [("F", "D"), ("F", "B"), ("D", "F")]
-test_concentrations = zeros(3, 3)        # rows: tests; columns: A, B, C
-for k in 1:3
-    test_concentrations[k, :] = check_plan(tests[k][1], tests[k][2])
-end
-```
-
-```{julia}
-#| echo: false
-#| output: asis
-
-println("| Plan for class | Tested under class | A / B / C (µg/m³) | Meets standard? |")
-println("|:--|:--|:--|:--|")
-for k in 1:3
-    concentration_text = join(Int.(round.(test_concentrations[k, :])), " / ")
-    if all(test_concentrations[k, :] .<= standard)
-        meets_text = "yes"
-    else
-        meets_text = "**no**"
-    end
-    println("| ", tests[k][1], " | ", tests[k][2], " | ", concentration_text,
-        " | ", meets_text, " |")
-end
-```
-
-::: {.notes}
-This is a robustness check on an LP we solved exactly. The class D plan exceeds the standard under class F, while the class F plan meets it under the other two classes. An exact optimum of one LP is optimal only for the conditions that LP describes.
-:::
-
 ```{julia}
 #| echo: false
 #| output: false
@@ -804,91 +696,29 @@ This is a robustness check on an LP we solved exactly. The class D plan exceeds 
 # Zero release is not on the front, and the front falls to zero reliability
 @assert !on_front[1] && early_release[1] == 0 && late_release[1] == 0
 @assert lake_reliability[front_order[end]] == 0
+# The compared plan is off the front, with plans on both sides of it
+@assert !on_front[this_plan]
+@assert count(dominated_by_this) > 10 && count(dominating_this) > 10
 # Each tested plan is the only front plan at its mean release
 for k in 1:3
     @assert count(on_front .& (mean_release .== robust_release[k])) == 1
 end
 # Robustness rises from the 0.9 plan to the 0.99 plan to zero release
 @assert all(diff(robustness) .> 0)
-# The class F plan, cost and shadow prices match the LP lectures
-@assert two.(removal_F) == ["0.90", "0.67"] && millions(cost_F) == "1.7"
-@assert two.(abs.(prices_F)) == ["0.00", "2.16", "0.36"]
-# Class D: R_2 the same to two decimals, C1 and C3 bind; class B: no removal
-@assert two(removals[1, 2]) == two(removals[2, 2])
-@assert binding == ["C2, C3", "C1, C3", "none"]
-@assert all(removals[3, :] .== 0)
-# The class F plan meets the standard under D and B; the class D plan fails under F
-@assert all(test_concentrations[1:2, :] .<= standard)
-@assert all(test_concentrations[3, :] .> standard)
 ```
 
 # Course Synthesis
-
-## Simulating Systems
-
-| Method | Answers | Error | Check |
-|:-----------|:-------------|:-----------|:-------------|
-| Forward Euler | DO along a river | $O(\Delta t)$ | Halve the step, the error halves |
-| Monte Carlo | P(exceedance), risk | $O(n^{-1/2})$ | 4× samples halve the CI width |
-| Closed form on a grid | Where the exceedance is, and how large | Peak depends on the grid; area doesn't | Refine for the quantity reported |
-
-::: {.notes}
-Euler and Monte Carlo errors shrink with more computing time, at known rates; discretization error on a grid shrinks too, if the grid is refined for the quantity reported.
-:::
-
-## Calibrating and Testing Models
-
-| Method | Answers | Error | Check |
-|:-----------|:-------------|:-----------|:-------------|
-| Calibration | Parameter values | Doesn't shrink with effort | Controls, held-out data, face validity |
-| Sensitivity analysis | Which inputs drive the outcome | Ranking depends on the assumed ranges | Vary the ranges |
-
-::: {.notes}
-Calibration error does not shrink with more computing, because more optimization cannot add information the data do not contain. Sensitivity analysis needs ranges for the inputs, and those are judgments.
-:::
-
-## Linear and Integer Programming
-
-| Method | Answers | Error | Check |
-|:-----------|:-------------|:-----------|:-------------|
-| LP | Least-cost plan | Exact, *given* the model | Shadow prices, valid only locally |
-| MILP | Discrete choices | Optimality gap | LP relaxation bound |
-
-::: {.notes}
-These methods return the optimum of the model they are given (a MILP's within its optimality gap); their other errors are about whether the model represents the problem.
-:::
-
-## Decisions Under Uncertainty
-
-| Method | Answers | Error | Check |
-|:-----------|:-------------|:-----------|:-------------|
-| Stochastic programming | A plan, probabilities known | Choice of scenarios | Re-solve with more scenarios |
-| Dynamic programming | A policy over time | End-of-horizon value | Brute force on a small case |
-
-::: {.notes}
-Both return the optimum for the scenarios, probabilities and horizon they are given; their errors are about whether those represent the problem.
-:::
-
-## Searching, Tradeoffs and Robustness
-
-| Method | Answers | Error | Check |
-|:----------|:----------|:------------|:--------------|
-| Simulation-optimization | Anything we can simulate | Silent failure; overfitting | Known answers; fresh samples |
-| Multiple objectives | Tradeoffs | Weights set *a priori* | Find the front, then choose |
-| Robustness | Plans that hold up | Choice of ranges and target | Vary the ranges and the target |
 
 ## Course Content
 
 - What is a system? Why are they challenging to understand?
 - Simulation to understand system dynamics.
 - Optimization to make decisions about managing systems.
-- Sensitivity and robustness: what matters, and what holds up?
+- Sensitivity and robustness: what matters? can we limit "bad" outcomes?
 
 ::: {.notes}
 The course's learning outcomes: construct mathematical models of environmental systems; use systems models to simulate dynamics and outcomes; analyze environmental system risk and vulnerabilities; determine strategies for managing systems using optimization; identify the trade-offs that result from competing objectives in environmental decision-making; and evaluate modeled outcomes with respect to model assumptions and limits.
 :::
-
-# Planning With Imperfect Models
 
 ## Ackoff on Planning
 
@@ -910,15 +740,15 @@ From Ackoff's companion paper, which proposes replacing predict-and-prepare with
 
 ## Where This Course's Tools Fit
 
-- **Participation**: a front shows those affected what each tradeoff costs before anyone chooses.
+- **Participation**: a front shows those affected what each tradeoff costs to set up deliberation and make values explicit.
 - **Continuity**: recourse decisions and dynamic programming policies respond to what is observed, not only to what was predicted.
-- **Learning**: we use new data, sensitivity analysis and robustness checks to find where a model is wrong.
+- **Learning**: we use new data, sensitivity analysis and robustness checks to find where a model is wrong and iterate on it.
 
 ## Course Themes
 
 - Systems can be complex: often require models to make sense of how they behave and respond to different inputs.
 - Models necessarily are approximations to reality: be mindful of when these are appropriate and when they are too strong.
-- Modeled results *from a sound model* are good starting points for further interrogation. Please do not treat them as the end point!
+- Modeled results *from a sound model* are good starting points for further interrogation. They should never be the end point!
 
 # Key Takeaways and Upcoming Schedule
 
@@ -939,7 +769,7 @@ From Ackoff's companion paper, which proposes replacing predict-and-prepare with
 
 **HW9**: due tomorrow (Thursday, Dec 3) at 9pm.
 
-**Quiz 6**: Monday, Dec 7. Covers stochastic optimization, dynamic programming, and this week.
+**Quiz 6**: Monday, Dec 7. Covers stochastic optimization, dynamic programming, sensitivity analysis, and multiple objectives.
 
 **Project**: presentations Friday, Dec 11, 10am; report and evaluations due Dec 20.
 
