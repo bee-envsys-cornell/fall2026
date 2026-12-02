@@ -438,7 +438,6 @@ Two positions on **when** the value judgment is made:
 - ***A priori***: agree on weights or limits first, then optimize. Fast and repeatable, but the weights or limits are chosen before anyone has seen what they cost.
 - ***A posteriori***: find the front first, then decide which tradeoff is acceptable. The cost of each choice is visible, but the front can be expensive to find, and hard to read beyond three objectives.
 
-***Is the starred plan the optimum?***
 
 ::: {.notes}
 It is the optimum only for someone who has already decided that 0.9 reliability is the right target. A town that values the lake more would pick a plan to the left; one that values release more would accept less reliability.

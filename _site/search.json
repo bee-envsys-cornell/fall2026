@@ -7372,7 +7372,7 @@
     "href": "slides/lecture15-2-limits-of-optimization.html#choosing-from-the-front",
     "title": "Multiple Objectives, Robustness, and Course Synthesis",
     "section": "Choosing From the Front",
-    "text": "Choosing From the Front\nTwo positions on when the value judgment is made:\n\nA priori: agree on weights or limits first, then optimize. Fast and repeatable, but the weights or limits are chosen before anyone has seen what they cost.\nA posteriori: find the front first, then decide which tradeoff is acceptable. The cost of each choice is visible, but the front can be expensive to find, and hard to read beyond three objectives.\n\nIs the starred plan the optimum?\n\nIt is the optimum only for someone who has already decided that 0.9 reliability is the right target. A town that values the lake more would pick a plan to the left; one that values release more would accept less reliability."
+    "text": "Choosing From the Front\nTwo positions on when the value judgment is made:\n\nA priori: agree on weights or limits first, then optimize. Fast and repeatable, but the weights or limits are chosen before anyone has seen what they cost.\nA posteriori: find the front first, then decide which tradeoff is acceptable. The cost of each choice is visible, but the front can be expensive to find, and hard to read beyond three objectives.\n\n\nIt is the optimum only for someone who has already decided that 0.9 reliability is the right target. A town that values the lake more would pick a plan to the left; one that values release more would accept less reliability."
   },
   {
     "objectID": "slides/lecture15-2-limits-of-optimization.html#what-will-co2-emissions-be-in-2100",
